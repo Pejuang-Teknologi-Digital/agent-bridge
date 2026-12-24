@@ -3,6 +3,7 @@
 //
 //	agent-bridge                       tray / menu bar app
 //	agent-bridge --ab-relay <agent> …  hook bridge called by command-based agents
+//	agent-bridge --ab-statusline        Claude Code statusLine (usage to the app, own line chained)
 package main
 
 import (
@@ -11,12 +12,17 @@ import (
 	"agentbridge/internal/app"
 	"agentbridge/internal/autostart"
 	"agentbridge/internal/hookcli"
+	"agentbridge/internal/statusline"
 	"agentbridge/internal/tray"
 )
 
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "--ab-relay" {
 		os.Exit(hookcli.Run(os.Args[1:], os.Stdin, os.Stdout))
+	}
+	// Claude Code statusLine: usage to the app, the user's own line chained
+	if len(os.Args) > 1 && (os.Args[1] == "--ab-statusline" || os.Args[1] == "statusline") {
+		os.Exit(statusline.Run(os.Args[1:], os.Stdin, os.Stdout, os.Getenv))
 	}
 	// One instance per user
 	if !hookcli.Hold() {

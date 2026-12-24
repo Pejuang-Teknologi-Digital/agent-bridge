@@ -129,6 +129,44 @@ namespace AgentBridge
         bool Online { get; }
     }
 
+    // Protocol 6: what Claude Code's statusLine told about one session (AgentBridge.exe --ab-statusline)
+    class SessionUsage
+    {
+        public string Model = "";
+        // -1 = unknown
+        public long Used = -1, Size = -1;
+        public int Pct = -1;
+        public double Cost = double.NaN;
+        public DateTime AtUtc = DateTime.UtcNow;
+        // Arrival order (the oldest goes past UsageMax)
+        public long Seq;
+
+        public SessionUsage Copy() { return (SessionUsage)MemberwiseClone(); }
+        public string Sig() { return Model + "|" + Used + "|" + Size + "|" + Pct + "|" + (double.IsNaN(Cost) ? "" : Cost.ToString("R", System.Globalization.CultureInfo.InvariantCulture)); }
+    }
+
+    // Plan usage window (5 hours, 7 days); ResetUtc MinValue = unknown
+    class QuotaWindow
+    {
+        public int Pct;
+        public DateTime ResetUtc = DateTime.MinValue;
+        public bool Live(DateTime now) { return ResetUtc == DateTime.MinValue || ResetUtc > now; }
+    }
+
+    // Account plan usage, newest statusLine wins; replaced whole, never changed in place
+    class QuotaInfo
+    {
+        public QuotaWindow FiveHour, SevenDay;
+        public DateTime AtUtc = DateTime.UtcNow;
+    }
+
+    // Protocol 6 "agents": what is connected on this PC
+    class AgentLink
+    {
+        public string Kind = "";
+        public bool Linked;
+    }
+
     // Something the island shows as a toast
     class Note
     {
@@ -322,6 +360,8 @@ namespace AgentBridge
         // One hook event (hub thread)
         public void OnHook(HookEvent ev)
         {
+            // statusLine data: never a session state change
+            if (ev.Name == "Usage") { OnUsage(ev); return; }
             Locked(delegate
             {
                 try { OnHookCore(ev); }
@@ -922,6 +962,132 @@ namespace AgentBridge
             });
         }
 
+        // Protocol 6: statusLine usage, agents on this PC
+
+        public const int UsageMax = 64;
+        readonly Dictionary<string, SessionUsage> usage = new Dictionary<string, SessionUsage>();
+        QuotaInfo quota;
+        long usageSeq;
+        List<AgentLink> agentLinks = new List<AgentLink>();
+        static readonly DateTime Epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
+        // Copy, or null when the status line never reported this session
+        public SessionUsage UsageOf(string sessionId)
+        {
+            lock (Sync)
+            {
+                SessionUsage u;
+                return sessionId != null && usage.TryGetValue(sessionId, out u) ? u.Copy() : null;
+            }
+        }
+
+        // Shown only while fresh (a week)
+        public QuotaInfo Quota
+        {
+            get
+            {
+                lock (Sync) return quota != null && (DateTime.UtcNow - quota.AtUtc).TotalDays <= 7 ? quota : null;
+            }
+        }
+
+        public List<AgentLink> AgentLinks { get { lock (Sync) return new List<AgentLink>(agentLinks); } }
+
+        // From the bridge (Hubungkan/Lepas, start, every few minutes): published when it changed
+        public void SetAgents(List<AgentLink> list)
+        {
+            string a, b;
+            lock (Sync)
+            {
+                a = LinksSig(agentLinks);
+                b = LinksSig(list);
+                if (a == b) return;
+            }
+            Locked(delegate { agentLinks = new List<AgentLink>(list); });
+        }
+
+        static string LinksSig(List<AgentLink> list)
+        {
+            var sb = new StringBuilder();
+            foreach (var l in list) sb.Append(l.Kind).Append(l.Linked ? "+" : "-").Append(';');
+            return sb.ToString();
+        }
+
+        void OnUsage(HookEvent ev)
+        {
+            if (ev.Agent != "claude" || ev.Data == null) return;
+            var d = ev.Data;
+            bool changed = false;
+            lock (Sync)
+            {
+                if (ev.SessionId.Length > 0)
+                {
+                    var u = new SessionUsage { Model = Fmt.OneLine(Json.Str(d, "model"), 40), Seq = ++usageSeq };
+                    var ctx = Json.Obj(d, "ctx");
+                    double pct = Json.Num(ctx, "pct", double.NaN), used = Json.Num(ctx, "used", double.NaN), size = Json.Num(ctx, "size", double.NaN);
+                    if (!double.IsNaN(pct)) u.Pct = (int)Math.Max(0, Math.Min(100, Math.Round(pct)));
+                    if (!double.IsNaN(used) && used >= 0) u.Used = (long)used;
+                    if (!double.IsNaN(size) && size > 0) u.Size = (long)size;
+                    double cost = Json.Num(d, "cost", double.NaN);
+                    if (!double.IsNaN(cost) && cost >= 0) u.Cost = Math.Round(cost, 4);
+                    SessionUsage was;
+                    changed = !usage.TryGetValue(ev.SessionId, out was) || was.Sig() != u.Sig();
+                    usage[ev.SessionId] = u;
+                    if (usage.Count > UsageMax)
+                    {
+                        string oldest = null;
+                        foreach (var kv in usage) if (oldest == null || kv.Value.Seq < usage[oldest].Seq) oldest = kv.Key;
+                        usage.Remove(oldest);
+                    }
+                }
+                var five = Window(Json.Obj(d, "five_hour")) ;
+                var seven = Window(Json.Obj(d, "seven_day"));
+                if (five != null || seven != null)
+                {
+                    changed |= quota == null || QuotaSig(quota) != QuotaSig(new QuotaInfo { FiveHour = five, SevenDay = seven });
+                    quota = new QuotaInfo { FiveHour = five, SevenDay = seven };
+                }
+            }
+            // Same numbers again: nothing for the phone
+            if (changed) Locked(delegate { });
+        }
+
+        static QuotaWindow Window(Dictionary<string, object> src)
+        {
+            double pct = Json.Num(src, "pct", double.NaN), at = Json.Num(src, "resetsAt", double.NaN);
+            if (src == null || double.IsNaN(pct)) return null;
+            var w = new QuotaWindow { Pct = (int)Math.Max(0, Math.Min(100, Math.Round(pct))) };
+            // Sane range only: a week back to 40 days ahead
+            if (!double.IsNaN(at) && at > 0)
+            {
+                var t = Epoch.AddMilliseconds(Math.Min(at, 4102444800000d));
+                if (t > DateTime.UtcNow.AddDays(-8) && t < DateTime.UtcNow.AddDays(40)) w.ResetUtc = t;
+            }
+            return w;
+        }
+
+        static string QuotaSig(QuotaInfo q)
+        {
+            Func<QuotaWindow, string> one = w => w == null ? "-" : w.Pct + "@" + w.ResetUtc.Ticks / TimeSpan.TicksPerMinute;
+            return one(q.FiveHour) + "|" + one(q.SevenDay);
+        }
+
+        // Phone fields for the quota; null when nothing current
+        Dictionary<string, object> QuotaJson(DateTime now)
+        {
+            if (quota == null || (now - quota.AtUtc).TotalDays > 7) return null;
+            var o = new Dictionary<string, object>();
+            Action<string, QuotaWindow> add = (key, w) =>
+            {
+                if (w == null || !w.Live(now)) return;
+                var x = new Dictionary<string, object> { { "pct", w.Pct } };
+                if (w.ResetUtc != DateTime.MinValue) x["resetsAt"] = Fmt.UnixMs(w.ResetUtc);
+                o[key] = x;
+            };
+            add("five_hour", quota.FiveHour);
+            add("seven_day", quota.SevenDay);
+            return o.Count > 0 ? o : null;
+        }
+
         // Prunes stale sessions and old cards; every ~30 s
         public void Tick()
         {
@@ -944,6 +1110,9 @@ namespace AgentBridge
                     }
                     Prune(s);
                 }
+                // Status line numbers of sessions long gone
+                foreach (var id in new List<string>(usage.Keys))
+                    if (!sessions.ContainsKey(id) && (now - usage[id].AtUtc).TotalHours > 1) usage.Remove(id);
                 TrimFinished();
             });
         }
@@ -1109,6 +1278,21 @@ namespace AgentBridge
                 var held = finished.Find(d => d.SessionId == s.Id && d.Holding);
                 if (held != null) { so["wait"] = "held"; so["waitUntil"] = Fmt.UnixMs(held.Hold.UntilUtc); }
                 else if (s.State == AgentState.Done || s.State == AgentState.Ready) so["wait"] = "idle";
+                // Protocol 6: model and context window from the status line
+                SessionUsage u;
+                if (usage.TryGetValue(s.Id, out u))
+                {
+                    if (u.Model.Length > 0) so["model"] = u.Model;
+                    if (u.Pct >= 0)
+                    {
+                        var ctx = new Dictionary<string, object>();
+                        if (u.Used >= 0) ctx["used"] = u.Used;
+                        if (u.Size > 0) ctx["size"] = u.Size;
+                        ctx["pct"] = u.Pct;
+                        so["ctx"] = ctx;
+                    }
+                    if (!double.IsNaN(u.Cost)) so["cost"] = u.Cost;
+                }
                 ss.Add(so);
             }
             var fin = new List<object>();
@@ -1116,7 +1300,14 @@ namespace AgentBridge
                 fin.Add(new Dictionary<string, object> {
                     { "id", d.Id }, { "agent", d.Agent }, { "project", d.Project }, { "summary", d.Summary }, { "secs", d.Seconds }, { "failed", d.Failed },
                     { "at", Fmt.UnixMs(d.AtUtc) }, { "hold", d.Holding }, { "until", d.Holding ? Fmt.UnixMs(d.Hold.UntilUtc) : 0L } });
-            return Json.Encode(new Dictionary<string, object> { { "pv", AgentAsk.Protocol }, { "approvals", list }, { "sessions", ss }, { "finished", fin }, { "queueOn", QueueOn() }, { "replyOn", ReplyOn() }, { "chatOn", ChatOn() } });
+            var state = new Dictionary<string, object> { { "pv", AgentAsk.Protocol }, { "approvals", list }, { "sessions", ss }, { "finished", fin }, { "queueOn", QueueOn() }, { "replyOn", ReplyOn() }, { "chatOn", ChatOn() } };
+            // Protocol 6: plan usage and the agents connected on this PC
+            var quotaJson = QuotaJson(now);
+            if (quotaJson != null) state["quota"] = quotaJson;
+            var links = new List<object>();
+            foreach (var l in agentLinks) links.Add(new Dictionary<string, object> { { "kind", l.Kind }, { "linked", l.Linked } });
+            state["agents"] = links;
+            return Json.Encode(state);
         }
     }
 }

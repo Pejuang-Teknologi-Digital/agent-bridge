@@ -27,7 +27,15 @@ class Advanced : Page() {
             prefs.island = it
             if (it && !Settings.canDrawOverlays(this)) overlay() else Link.refresh()
         }
-        toggle(g, getString(R.string.adv_done), getString(R.string.adv_done_sub), prefs.doneNotify, key = "done") { prefs.doneNotify = it }
+        toggle(g, getString(R.string.adv_eyes), getString(R.string.adv_eyes_sub), prefs.eyes, key = "eyes") {
+            prefs.eyes = it
+            Link.look()
+        }
+        if (prefs.notchMoved) row(g, getString(R.string.adv_notch_home), getString(R.string.adv_notch_home_sub),
+            button(getString(R.string.adv_notch_home_go), false) { prefs.notchHome(); Link.look(); rebuild() }, key = "notch.home")
+        if (prefs.hidden) row(g, getString(R.string.adv_notch_hidden, Words.time(prefs.hideUntil, this)), null,
+            button(getString(R.string.adv_notch_show), false) { prefs.hideUntil = 0L; Link.look(); rebuild() }, key = "notch.hidden")
+        toggle(g, getString(R.string.adv_done),getString(R.string.adv_done_sub), prefs.doneNotify, key = "done") { prefs.doneNotify = it }
         toggle(g, getString(R.string.adv_boot), getString(R.string.adv_boot_sub), prefs.boot, key = "boot") { prefs.boot = it }
 
         label(getString(R.string.adv_permissions))

@@ -414,9 +414,11 @@ namespace AgentBridge
                     }
                     BeginInvoke((Action)(() => Fill(page)));
                 };
-                var row = Row(a.Label, note ?? (a.Linked ? Lang.T("terhubung") : a.Present ? Lang.T("belum terhubung") : Lang.T("tidak terpasang di PC ini")), b, Ink.IcoTerminal);
-                row.DetailColor = note != null ? KitInk.Negative : a.Linked ? KitInk.Positive : Color.Empty;
-                rows.Add(row);
+                string state = a.Linked ? Lang.T("terhubung") : a.Present ? Lang.T("belum terhubung") : Lang.T("tidak terpasang di PC ini");
+                if (note == null && a.Warn != null) state += " · " + a.Warn;
+                var row = Row(a.Label, note ?? state, b, Ink.IcoTerminal);
+                row.DetailColor = note != null || a.Warn != null ? KitInk.Negative : a.Linked ? KitInk.Positive : Color.Empty;
+                rows.Add(a.Warn != null && note == null ? Tall(row) : row);
             }
             KitRow wsl = null;
             KitButton find = null;
@@ -440,6 +442,7 @@ namespace AgentBridge
                             {
                                 string done;
                                 string err = AgentWsl.Install(d, out done);
+                                if (err == null) br.WslLinked(d, true);
                                 msgs.Add(d + ": " + (err ?? done ?? Lang.T("terhubung")));
                             }
                             text = string.Join(" · ", msgs.ToArray());
@@ -475,6 +478,23 @@ namespace AgentBridge
             rows.Add(ssh);
             rows.Add(Row(Lang.T("Temukan sesi Claude yang sudah berjalan"), Lang.T("Sesi yang dibuka sebelum Agent Bridge jalan ikut muncul"), Switch(br.C.Discover, br.SetDiscover), Ink.IcoRefresh));
             Group(rows.ToArray());
+
+            // Protocol 6: status line data for live sessions and the plan (when Claude Code sent it)
+            var live = new List<Control>();
+            var quota = br.M.Quota;
+            string qt = Island.QuotaText(quota, true);
+            if (qt.Length > 0) live.Add(Row(Lang.T("Kuota paket Claude"), qt, null, Ink.IcoTimer));
+            foreach (var s in br.M.Sessions)
+            {
+                var u = br.M.UsageOf(s.Id);
+                if (u == null || live.Count >= 7) continue;
+                live.Add(Row(s.Project.Length > 0 ? s.Project : "—", Island.UsageText(s, u), null, Ink.IcoTerminal));
+            }
+            if (live.Count > 0)
+            {
+                Caption(Lang.T("Sesi berjalan"));
+                Group(live.ToArray());
+            }
 
             Caption(Lang.T("Dari HP"));
             var wait = new KitSlider
@@ -542,7 +562,10 @@ namespace AgentBridge
             Group(
                 Tall(Row(Lang.T("Kabar di island"), Lang.T("File, clipboard, balasan dan antrean yang masuk dari HP muncul sebentar di island"), Switch(c.ToastOn, on => { c.ToastOn = on; c.Save(); repaint(); }), KitRow.MarkGlyph)),
                 Row(Lang.T("Suara agen"), Lang.T("Saat agen minta izin atau selesai"), Switch(c.SoundOn, on => { c.SoundOn = on; c.Save(); }), Ink.IcoVol2),
-                Tall(Row(Lang.T("Senyap saat layar penuh"), Lang.T("Island sembunyi saat game atau video layar penuh; kartu izin tetap muncul"), Switch(c.QuietFull, on => { c.QuietFull = on; c.Save(); repaint(); }), Ink.IcoQuiet)));
+                Tall(Row(Lang.T("Senyap saat layar penuh"), Lang.T("Island sembunyi saat game atau video layar penuh; kartu izin tetap muncul"), Switch(c.QuietFull, on => { c.QuietFull = on; c.Save(); repaint(); }), Ink.IcoQuiet)),
+                Row(Lang.T("Mata saat diam"), Lang.T("Berkedip dan melirik; jam kalau dimatikan"), Switch(c.Bool("idleEyes", true), on => { c.Set("idleEyes", on); c.Save(); repaint(); }), '\uE7B3'),
+                Row(Lang.T("Mata mengikuti kursor"), "", Switch(c.Bool("eyesFollow", true), on => { c.Set("eyesFollow", on); c.Save(); repaint(); }), '\uE7C9'),
+                Tall(Row(Lang.T("Posisi island"), Lang.T("Seret island ke kiri atau kanan, juga ke layar lain"), Button(Lang.T("Kembalikan ke tengah"), false, () => Island.Recenter()), '\uE8A0')));
         }
 
         protected override void Dispose(bool disposing)

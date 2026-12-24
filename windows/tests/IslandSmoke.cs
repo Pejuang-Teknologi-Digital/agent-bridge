@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.IO;
 using System.Reflection;
 using System.Threading;
 
@@ -49,11 +50,29 @@ namespace AgentBridge
                     var handle = isl.Handle;
                     ok(handle != IntPtr.Zero && !isl.Visible, "island built offscreen" + tag);
                     View(ok, isl, "Idle", "idle" + tag, null);
+                    // Idle eyes: Tepi's small capsule, painted and scheduled
+                    ok(Math.Abs(((Spring)Get(isl, "sw")).Target - 96) < 0.01f && Math.Abs(((Spring)Get(isl, "sh")).Target - 34) < 0.01f, "idle eyes capsule 96x34" + tag);
+                    ok((DateTime)Get(isl, "eyeDueUtc") != DateTime.MaxValue && (double)Get(isl, "eyeWait") > 0, "idle eyes painted, next blink scheduled" + tag);
+                    Set(isl, "blinkUtc", DateTime.UtcNow.AddMilliseconds(-40));
+                    isl.Kick();
+                    Call(isl, "Frame");
+                    ok((bool)Call(isl, "EyesLive"), "mid-blink: frames keep coming" + tag);
+                    Call(isl, "EyesReact", EyeMood.Happy, 0, true);
+                    for (int i = 0; i < 30; i++) { Call(isl, "Frame"); Thread.Sleep(12); }
+                    ok(Get(isl, "mood").ToString() == "Sad", "failed turn: sad face" + tag);
+                    br.C.Set("idleEyes", false);
+                    View(ok, isl, "Idle", "idle clock (eyes off)" + tag, null);
+                    ok(Math.Abs(((Spring)Get(isl, "sw")).Target - 112) < 0.01f, "clock capsule 112 wide" + tag);
+                    br.C.Set("idleEyes", true);
+                    View(ok, isl, "Idle", "idle eyes again" + tag, null);
+                    if (!light) Drag(ok, br, isl);
 
                     var s1 = new AgentSession { Id = "s1", Project = "demo", State = AgentState.Working, Tool = "Bash", Activity = "npm test", TurnStartedUtc = DateTime.UtcNow };
                     var s2 = new AgentSession { Id = "s2", Project = "api-server", Agent = "codex", State = AgentState.Ready, Dormant = true };
                     sessions[s1.Id] = s1;
                     sessions[s2.Id] = s2;
+                    // Status line data: model and context bar in the pill and the panel, quota in the header
+                    br.M.OnHook(new HookEvent { Agent = "claude", Name = "Usage", SessionId = "s1", Data = Json.Parse("{\"model\":\"Opus 4.7\",\"ctx\":{\"used\":170000,\"size\":200000,\"pct\":85},\"five_hour\":{\"pct\":40}}") as Dictionary<string, object> });
                     View(ok, isl, "Agent", "agent pill" + tag, () => Call(isl, "OnChanged"));
                     s1.Queue.Add(new QueueItem { Text = "jalankan tes lagi" });
                     View(ok, isl, "Panel", "panel with queue" + tag, () => isl.TogglePanel());
@@ -107,6 +126,43 @@ namespace AgentBridge
         }
 
         static float ShellH(Island isl) { return ((RectangleF)Get(isl, "shell")).Height; }
+
+        // Dragged along the top edge: saved per screen, kept on screen, back to the middle
+        static void Drag(Action<bool, string> ok, Bridge br, Island isl)
+        {
+            var scr = (System.Windows.Forms.Screen)Get(isl, "screen");
+            ok(scr != null, "island on a screen (" + (scr == null ? "-" : scr.Bounds.ToString()) + ")");
+            if (scr == null) return;
+            var b = scr.Bounds;
+            int mid = b.Left + b.Width / 2;
+            ok((int)Get(isl, "centerX") == mid && isl.Centered, "starts centred");
+            // A drag that ended a quarter in from the left
+            Set(isl, "centerX", b.Left + b.Width / 4);
+            Set(isl, "dragArm", true);
+            Set(isl, "dragging", true);
+            ok((bool)Call(isl, "DragUp"), "drag release is not a click");
+            int off = br.C.Int("islandX", 0);
+            ok(off == -250 && br.C.Str("islandScreen", "x") == (scr.Primary ? "" : scr.DeviceName), "position saved: islandX " + off);
+            ok(!isl.Centered && File.ReadAllText(Path.Combine(Config.Dir, "config.json")).Contains("\"islandX\": -250"), "saved in config.json");
+            // Next start: the same place
+            Set(isl, "centerX", 0);
+            isl.GetType().GetMethod("Place", Any, null, Type.EmptyTypes, null).Invoke(isl, null);
+            ok(Math.Abs((int)Get(isl, "centerX") - (b.Left + b.Width / 4)) <= 1, "restored from config");
+            // Wide cards never hang off the screen edge
+            Set(isl, "centerX", b.Left + 3);
+            int left = (int)Call(isl, "FrameLeft", 900);
+            ok(left >= b.Left && left + 900 <= b.Right || 900 > b.Width, "card kept on screen at the edge (left " + left + ")");
+            Set(isl, "centerX", b.Right - 3);
+            left = (int)Call(isl, "FrameLeft", 600);
+            ok(left + 600 <= b.Right && left >= b.Left, "card kept on screen at the right edge");
+            // An unplugged monitor: back to the main screen
+            br.C.Set("islandScreen", @"\\.\DISPLAY-GONE");
+            isl.GetType().GetMethod("Place", Any, null, Type.EmptyTypes, null).Invoke(isl, null);
+            ok(((System.Windows.Forms.Screen)Get(isl, "screen")).Primary, "missing monitor: main screen");
+            isl.ResetPlace();
+            ok(isl.Centered && (int)Get(isl, "centerX") == System.Windows.Forms.Screen.PrimaryScreen.Bounds.Left + System.Windows.Forms.Screen.PrimaryScreen.Bounds.Width / 2, "back to the middle");
+            View(ok, isl, "Idle", "idle after the drag", null);
+        }
 
         // Act, then run frames until the shell settles (about 1.5 s of animation)
         static void View(Action<bool, string> ok, Island isl, string want, string what, Action act)

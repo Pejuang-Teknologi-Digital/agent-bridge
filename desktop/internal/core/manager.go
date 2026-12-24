@@ -58,11 +58,16 @@ type Manager struct {
 	saveTimer *time.Timer
 	saveMu    sync.Mutex
 	stored    string
+	// Protocol 6: statusLine usage by session id, plan quota, agents on this PC
+	usage      map[string]SessionUsage
+	quota      *Quota
+	agentLinks []AgentLink
+	agentsSet  bool
 }
 
 func NewManager(p Phone) *Manager {
 	return &Manager{sessions: map[string]*Session{}, phone: p, ReplyOn: func() bool { return false }, QueueOn: func() bool { return true }, now: time.Now,
-		Profiles: func() []string { return nil }, ended: map[string]time.Time{}}
+		Profiles: func() []string { return nil }, ended: map[string]time.Time{}, usage: map[string]SessionUsage{}}
 }
 
 // Attach wires a hub to this manager.
@@ -117,6 +122,19 @@ func (m *Manager) sessionFor(ev *HookEvent) *Session {
 
 // OnHook handles one hook event (hub goroutine).
 func (m *Manager) OnHook(ev *HookEvent) {
+	// statusLine numbers: never a session state change; published only when they moved
+	if ev.Name == "Usage" {
+		m.mu.Lock()
+		changed := m.onUsage(ev)
+		if changed {
+			m.publish()
+		}
+		m.mu.Unlock()
+		if changed {
+			m.changed()
+		}
+		return
+	}
 	m.mu.Lock()
 	func() {
 		defer func() {
@@ -884,6 +902,12 @@ func (m *Manager) Tick() {
 		}
 		m.pruneQueue(s)
 	}
+	// statusLine numbers of sessions long gone
+	for id, u := range m.usage {
+		if _, live := m.sessions[id]; !live && now.Sub(u.At) > time.Hour {
+			delete(m.usage, id)
+		}
+	}
 	m.trimFinished()
 	m.publish()
 	m.mu.Unlock()
@@ -993,6 +1017,8 @@ func (m *Manager) stateJSON() string {
 		} else if s.State == Done || s.State == Ready {
 			o.Set("wait", "idle")
 		}
+		// Protocol 6: model, context window, cost from the statusLine
+		m.usageFields(s.ID, o)
 		ss = append(ss, o)
 	}
 	fin := []any{}
@@ -1004,5 +1030,15 @@ func (m *Manager) stateJSON() string {
 		fin = append(fin, ojson.New("id", d.ID, "agent", d.Agent, "project", d.Project, "summary", d.Summary, "secs", d.Seconds, "failed", d.Failed,
 			"at", unixMs(d.At), "hold", d.Holding(), "until", until))
 	}
-	return ojson.String(ojson.New("pv", Protocol, "approvals", list, "sessions", ss, "finished", fin, "queueOn", m.QueueOn(), "replyOn", m.ReplyOn(), "chatOn", m.ChatOn == nil || m.ChatOn()))
+	st := ojson.New("pv", Protocol, "approvals", list, "sessions", ss, "finished", fin, "queueOn", m.QueueOn(), "replyOn", m.ReplyOn(), "chatOn", m.ChatOn == nil || m.ChatOn())
+	// Protocol 6: plan quota (omitted when unknown) and the agents on this PC
+	if q := m.quotaJSON(); q != nil {
+		st.Set("quota", q)
+	}
+	ag := []any{}
+	for _, a := range m.agentLinks {
+		ag = append(ag, ojson.New("kind", a.Kind, "linked", a.Linked))
+	}
+	st.Set("agents", ag)
+	return ojson.String(st)
 }

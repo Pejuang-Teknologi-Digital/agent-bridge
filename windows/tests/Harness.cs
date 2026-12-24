@@ -38,7 +38,7 @@ namespace AgentBridge
             Directory.CreateDirectory(Path.Combine(root, "home"));
             Console.WriteLine("temp: " + root);
             Ok(Config.TestMode && Config.Dir.StartsWith(root) && Config.Home.StartsWith(root), "isolated dirs");
-            var steps = new Action[] { HookOutput, QueueAtStop, WaitAndSent, ChatTranscript, PhoneWire, ClaudeCoexist, CommandCoexist, RelayHeaders, PairLinks, RelayCli, BakedDefaults, Persist, SettingsPages, IslandViews };
+            var steps = new Action[] { HookOutput, QueueAtStop, WaitAndSent, ChatTranscript, PhoneWire, ClaudeCoexist, CommandCoexist, StatusParse, StatusChain, StatusLink, StatusState, RelayHeaders, PairLinks, RelayCli, BakedDefaults, Persist, SettingsPages, IslandViews };
             foreach (var s in steps)
             {
                 Console.WriteLine(s.Method.Name);
@@ -148,7 +148,7 @@ namespace AgentBridge
                 Eq(2, q.Count, "two queued");
                 Eq("jalankan tes", q[0].Text, "text cleaned (trim, hidden chars)");
                 var state = Json.Parse(m.StateJson()) as Dictionary<string, object>;
-                Eq(5, (int)Json.Num(state, "pv", 0), "state pv 5");
+                Eq(6, (int)Json.Num(state, "pv", 0), "state pv 6");
                 Ok(Json.True(state, "queueOn"), "state queueOn");
                 var ss = Json.Arr(state, "sessions");
                 var sq = Json.Arr(ss[0], "queue");
@@ -803,6 +803,220 @@ namespace AgentBridge
             m5.OnHook(H("SessionStart", "x1"));
             m5.SaveNow();
             Ok(true, "no store path: no-op");
+        }
+
+        // Protocol 6. Claude Code statusLine JSON (fake), with and without the optional parts
+        const string StatusFull = "{\"hook_event_name\":\"Status\",\"session_id\":\"st1\",\"transcript_path\":\"C:\\\\Users\\\\x\\\\.claude-Kerja\\\\projects\\\\p\\\\st1.jsonl\",\"cwd\":\"C:\\\\proj\\\\demo\"," +
+            "\"model\":{\"id\":\"claude-opus-4-7\",\"display_name\":\"Opus 4.7\"},\"cost\":{\"total_cost_usd\":0.123456,\"total_duration_ms\":45000}," +
+            "\"context_window\":{\"total_input_tokens\":150000,\"context_window_size\":200000,\"used_percentage\":42.4,\"current_usage\":{\"input_tokens\":8000,\"output_tokens\":900,\"cache_creation_input_tokens\":1000,\"cache_read_input_tokens\":75000}}," +
+            "\"rate_limits\":{\"five_hour\":{\"used_percentage\":31.6,\"resets_at\":1893456000},\"seven_day\":{\"used_percentage\":12,\"resets_at\":1893900000},\"spend_limit\":{\"used_percentage\":5,\"resets_at\":1893900000}}}";
+
+        static Dictionary<string, object> Lite(string json) { return LiteJson.Parse(json) as Dictionary<string, object>; }
+
+        static void StatusParse()
+        {
+            var u = StatusLine.Usage(Lite(StatusFull));
+            Eq("{\"hook_event_name\":\"Usage\",\"session_id\":\"st1\",\"model\":\"Opus 4.7\",\"ctx\":{\"used\":84000,\"size\":200000,\"pct\":42},\"cost\":0.1235," +
+               "\"five_hour\":{\"pct\":32,\"resetsAt\":1893456000000},\"seven_day\":{\"pct\":12,\"resetsAt\":1893900000000}}", LiteJson.Encode(u), "full status line: model, ctx (input + cache), cost, two windows");
+            Eq("Opus 4.7 \u00B7 ctx 42% \u00B7 5j 32% \u00B7 7h 12%", StatusLine.Line(Lite(StatusFull)), "own line");
+            Eq(".claude-kerja", StatusLine.ConfigName(Lite(StatusFull)), "profile from transcript path (lower case)");
+            Eq(".claude", StatusLine.ConfigName(Lite("{\"session_id\":\"x\"}")), "no transcript: .claude");
+            // current_usage null before the first reply: no ctx unless a percentage is given
+            Eq("{\"hook_event_name\":\"Usage\",\"session_id\":\"st2\",\"model\":\"Sonnet\"}",
+               LiteJson.Encode(StatusLine.Usage(Lite("{\"session_id\":\"st2\",\"model\":{\"display_name\":\"Sonnet\"},\"context_window\":{\"context_window_size\":200000,\"current_usage\":null}}"))), "current_usage null: no ctx");
+            Eq("{\"hook_event_name\":\"Usage\",\"session_id\":\"st3\",\"ctx\":{\"used\":50000,\"size\":200000,\"pct\":25}}",
+               LiteJson.Encode(StatusLine.Usage(Lite("{\"session_id\":\"st3\",\"context_window\":{\"context_window_size\":200000,\"used_percentage\":25}}"))), "percentage only: used from size");
+            Eq("{\"hook_event_name\":\"Usage\",\"session_id\":\"st4\",\"ctx\":{\"used\":30000,\"pct\":15}}".Replace("\"pct\":15", "\"pct\":15"),
+               LiteJson.Encode(StatusLine.Usage(Lite("{\"session_id\":\"st4\",\"context_window\":{\"used_percentage\":15,\"current_usage\":{\"input_tokens\":30000}}}"))), "no window size: used and pct only");
+            Eq("{\"hook_event_name\":\"Usage\",\"five_hour\":{\"pct\":80}}",
+               LiteJson.Encode(StatusLine.Usage(Lite("{\"rate_limits\":{\"five_hour\":{\"used_percentage\":80}}}"))), "quota only, no reset time");
+            Ok(StatusLine.Usage(Lite("{\"model\":{\"display_name\":\"Opus\"}}")) == null, "no session and no quota: nothing sent");
+            Ok(StatusLine.Usage(null) == null && StatusLine.Line(null) == "", "garbage input: nothing, empty line");
+            Eq("Opus", StatusLine.Line(Lite("{\"model\":{\"display_name\":\"Opus\"},\"rate_limits\":{}}")), "own line: model only");
+            var outp = new MemoryStream();
+            StatusLine.Run(new MemoryStream(Encoding.UTF8.GetBytes("not json {")), outp);
+            Eq(0, (int)outp.Length, "garbage stdin: prints nothing, exits");
+        }
+
+        // statusLine run: usage to a hook server (token), the old status line chained with the same stdin
+        static void StatusChain()
+        {
+            Environment.SetEnvironmentVariable("CLAUDE_CONFIG_DIR", null);
+            Environment.SetEnvironmentVariable(StatusLine.ChainEnv, null);
+            var m = new Manager();
+            int port = AgentHub.FreePort();
+            const string token = "status-token-0123456789abcdef";
+            var hub = new AgentHub(port, token, 5) { Received = m.OnHook, TakeQueued = m.TakeQueued };
+            Ok(hub.Start(), "hub for the status line");
+            var c = new Config();
+            int oldPort = c.HookPort;
+            string oldToken = c.HookToken;
+            c.HookPort = port;
+            c.HookToken = token;
+            c.Save();
+            string store = Path.Combine(Config.Dir, "statusline.json");
+            // The app's mutex says "running" (the real app may hold it too: then this only opens it)
+            using (var running = new Mutex(false, App.MutexName))
+            {
+                try
+                {
+                    File.WriteAllText(store, "{\n  \".claude-kerja\": {\n    \"had\": true,\n    \"value\": {\n      \"type\": \"command\",\n      \"command\": \"echo chained-line\"\n    }\n  }\n}\n", new UTF8Encoding(false));
+                    Eq("echo chained-line", StatusSetup.Previous(".claude-kerja"), "previous status line from the store");
+                    var outp = new MemoryStream();
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    StatusLine.Run(new MemoryStream(Encoding.UTF8.GetBytes(StatusFull)), outp);
+                    string text = Encoding.UTF8.GetString(outp.ToArray());
+                    Ok(text.Contains("chained-line"), "chained output printed (" + Fmt.OneLine(text, 40) + ", " + sw.ElapsedMilliseconds + " ms)");
+                    for (int i = 0; i < 40 && m.UsageOf("st1") == null; i++) Thread.Sleep(25);
+                    var u = m.UsageOf("st1");
+                    Ok(u != null && u.Model == "Opus 4.7" && u.Pct == 42 && u.Used == 84000 && u.Size == 200000, "usage posted with the bridge token");
+                    Ok(m.Quota != null && m.Quota.FiveHour.Pct == 32 && m.Quota.SevenDay.Pct == 12, "quota posted");
+                    Ok(!m.Sessions.Exists(s => s.Id == "st1"), "usage never makes a session");
+                    // A chained child never chains again
+                    Environment.SetEnvironmentVariable(StatusLine.ChainEnv, "1");
+                    outp = new MemoryStream();
+                    StatusLine.Run(new MemoryStream(Encoding.UTF8.GetBytes(StatusFull)), outp);
+                    Environment.SetEnvironmentVariable(StatusLine.ChainEnv, null);
+                    Eq("Opus 4.7 \u00B7 ctx 42% \u00B7 5j 32% \u00B7 7h 12%", Encoding.UTF8.GetString(outp.ToArray()), "inside a chain: own line, no second chain");
+                    // Previous command prints nothing: own line
+                    File.WriteAllText(store, "{\".claude-kerja\":{\"had\":true,\"value\":{\"type\":\"command\",\"command\":\"exit 0\"}}}", new UTF8Encoding(false));
+                    outp = new MemoryStream();
+                    StatusLine.Run(new MemoryStream(Encoding.UTF8.GetBytes(StatusFull)), outp);
+                    Eq("Opus 4.7 \u00B7 ctx 42% \u00B7 5j 32% \u00B7 7h 12%", Encoding.UTF8.GetString(outp.ToArray()), "empty chained output: own line");
+                    // Our own command stored as "previous" is never run (no loop)
+                    File.WriteAllText(store, "{\".claude-kerja\":{\"had\":true,\"value\":{\"type\":\"command\",\"command\":\"\\\"C:/x/AgentBridge.exe\\\" --ab-statusline\"}}}", new UTF8Encoding(false));
+                    Eq(null, StatusSetup.Previous(".claude-kerja"), "ours is never chained");
+                    // Wrong token: nothing recorded, still prints
+                    c.HookToken = "wrong-token-0000000000000";
+                    c.Save();
+                    outp = new MemoryStream();
+                    StatusLine.Run(new MemoryStream(Encoding.UTF8.GetBytes(StatusFull.Replace("st1", "st9"))), outp);
+                    Thread.Sleep(300);
+                    Ok(m.UsageOf("st9") == null && outp.Length > 0, "wrong token: refused, line still printed");
+                }
+                finally
+                {
+                    hub.Stop();
+                    if (File.Exists(store)) File.Delete(store);
+                    c.HookPort = oldPort;
+                    c.HookToken = oldToken;
+                    c.Save();
+                }
+            }
+            // App not running (closed port): prints at once
+            var sw2 = System.Diagnostics.Stopwatch.StartNew();
+            var o2 = new MemoryStream();
+            StatusLine.Run(new MemoryStream(Encoding.UTF8.GetBytes(StatusFull)), o2);
+            Ok(o2.Length > 0 && sw2.ElapsedMilliseconds < 1500, "app down: own line, " + sw2.ElapsedMilliseconds + " ms");
+        }
+
+        // Hubungkan / Lepas: the old statusLine kept, chained, and put back byte for byte (temp home)
+        static void StatusLink()
+        {
+            string keepExe = AgentSetup.ExeOverride;
+            AgentSetup.ExeOverride = @"C:\Apps\Agent Bridge\AgentBridge.exe";
+            string home = Config.Home;
+            string a = Path.Combine(home, ".claude", "settings.json"), b = Path.Combine(home, ".claude-kerja", "settings.json"), t = Path.Combine(home, ".claude-tepi", "settings.json");
+            string ta = "{\n  \"model\": \"opus\",\n  \"statusLine\": {\n    \"type\": \"command\",\n    \"command\": \"ccline --x\",\n    \"padding\": 2,\n    \"refreshInterval\": 5\n  },\n  \"theme\": \"dark\"\n}\n";
+            string tb = "{\n  \"model\": \"sonnet\"\n}\n";
+            string tt = "{\n  \"statusLine\": {\n    \"type\": \"command\",\n    \"command\": \"\\\"C:/Tepi/Tepi.exe\\\" --statusline\"\n  },\n  \"hooks\": {\n    \"Stop\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"http\",\n            \"url\": \"http://127.0.0.1:47821/hook\",\n            \"headers\": {\n              \"X-Tepi-Token\": \"tepi-secret\"\n            }\n          }\n        ]\n      }\n    ]\n  }\n}\n";
+            Write(a, ta);
+            Write(b, tb);
+            Write(t, tt);
+            foreach (var f in new[] { a, b, t }) if (File.Exists(f + HookSetup.BackupSuffix)) File.Delete(f + HookSetup.BackupSuffix);
+            const int port = 40124;
+            const string token = "ab-token-status-123";
+            Eq(3, HookSetup.Profiles().Count, "three Claude profiles");
+            Ok(HookSetup.TepiPresent(), "Tepi hooks found (warning shown)");
+            Eq(null, HookSetup.Install(port, token), "link Claude Code");
+            Ok(HookSetup.Installed(port, token), "linked: hooks and status line in every profile");
+            string want = "\"C:/Apps/Agent Bridge/AgentBridge.exe\" --ab-statusline";
+            var ra = HookSetup.Load(a);
+            var line = Json.Obj(ra, "statusLine");
+            Eq(want, Json.Str(line, "command"), "our status line command (forward slashes, quoted)");
+            Eq(2, (int)Json.Num(line, "padding", 0), "padding kept from the old line");
+            Eq(5, (int)Json.Num(line, "refreshInterval", 0), "refreshInterval kept from the old line");
+            Eq(want, Json.Str(Json.Obj(HookSetup.Load(b), "statusLine"), "command"), "profile without a status line gets ours");
+            Eq("ccline --x", StatusSetup.Previous(".claude"), "old line stored for chaining");
+            Eq(null, StatusSetup.Previous(".claude-kerja"), "nothing before: nothing chained");
+            Eq("\"C:/Tepi/Tepi.exe\" --statusline", StatusSetup.Previous(".claude-tepi"), "Tepi's status line stored and chained, not taken for ours");
+            Ok(StatusSetup.StoredTepi() && HookSetup.TepiPresent(), "Tepi still detected after the link");
+            Eq(1, Count(File.ReadAllText(t), "X-Tepi-Token"), "Tepi hook untouched");
+            // Relink (new port): the stored old line is not replaced by ours
+            Eq(null, HookSetup.Install(port + 1, token), "relink");
+            Eq("ccline --x", StatusSetup.Previous(".claude"), "relink keeps the original line");
+            Ok(!HookSetup.Installed(port, token) && HookSetup.Installed(port + 1, token), "installed follows the port");
+            // Someone removed our line by hand: not linked any more
+            var rb = HookSetup.Load(b);
+            rb.Remove("statusLine");
+            HookSetup.Save(b, rb);
+            Ok(!HookSetup.Installed(port + 1, token), "status line missing: not linked");
+            HookSetup.Install(port + 1, token);
+            HookSetup.Remove();
+            Eq(ta, File.ReadAllText(a), "unlink: .claude restored byte for byte");
+            Eq(tb, File.ReadAllText(b), "unlink: profile that had none has none again");
+            Eq(tt, File.ReadAllText(t), "unlink: Tepi's line and hooks restored byte for byte");
+            Ok(!File.Exists(Path.Combine(Config.Dir, "statusline.json")), "store emptied and removed");
+            // $ in the path would expand in bash: refused before anything changes
+            AgentSetup.ExeOverride = @"C:\Apps\$x\AgentBridge.exe";
+            Ok(HookSetup.Install(port, token) != null && File.ReadAllText(a) == ta, "path with $ refused, settings untouched");
+            AgentSetup.ExeOverride = keepExe;
+            foreach (var f in new[] { b, t }) { File.Delete(f); Directory.Delete(Path.GetDirectoryName(f), true); }
+        }
+
+        // Phone state pv 6: sessions[].model/ctx/cost, quota, agents; no publish for the same numbers
+        class CountPhone : IPhoneSink
+        {
+            public int N;
+            public string Last = "";
+            public void Publish(string state) { N++; Last = state; }
+            public bool IsPaired { get { return true; } }
+            public bool Online { get { return true; } }
+        }
+
+        static void StatusState()
+        {
+            var phone = new CountPhone();
+            var m = new Manager { Phone = phone };
+            m.OnHook(H("UserPromptSubmit", "u1"));
+            long soon = Fmt.UnixMs(DateTime.UtcNow.AddHours(2)), past = Fmt.UnixMs(DateTime.UtcNow.AddMinutes(-5));
+            Func<string, HookEvent> usage = json => new HookEvent { Agent = "claude", Name = "Usage", SessionId = Json.Str(Json.Parse(json), "session_id"), Data = Json.Parse(json) as Dictionary<string, object> };
+            string body = "{\"hook_event_name\":\"Usage\",\"session_id\":\"u1\",\"model\":\"Opus 4.7\",\"ctx\":{\"used\":84000,\"size\":200000,\"pct\":42},\"cost\":0.12,\"five_hour\":{\"pct\":31,\"resetsAt\":" + soon + "},\"seven_day\":{\"pct\":12,\"resetsAt\":" + past + "}}";
+            int before = phone.N;
+            m.OnHook(usage(body));
+            Ok(phone.N == before + 1, "usage published once");
+            m.OnHook(usage(body));
+            Eq(before + 1, phone.N, "same numbers again: no publish");
+            var st = Json.Parse(m.StateJson()) as Dictionary<string, object>;
+            Eq(6, (int)Json.Num(st, "pv", 0), "pv 6");
+            var s = Array.Find(Json.Arr(st, "sessions"), x => Json.Str(x, "project") == "demo");
+            Eq("Opus 4.7", Json.Str(s, "model"), "sessions[].model");
+            var ctx = Json.Obj(s, "ctx");
+            Ok(Json.Num(ctx, "used", 0) == 84000 && Json.Num(ctx, "size", 0) == 200000 && Json.Num(ctx, "pct", 0) == 42, "sessions[].ctx used/size/pct");
+            Eq(0.12, Json.Num(s, "cost", 0), "sessions[].cost");
+            var q = Json.Obj(st, "quota");
+            Ok(Json.Num(Json.Obj(q, "five_hour"), "pct", 0) == 31 && (long)Json.Num(Json.Obj(q, "five_hour"), "resetsAt", 0) == soon, "quota.five_hour pct + resetsAt");
+            Ok(Json.Obj(q, "seven_day") == null, "window already reset: left out");
+            Ok(Json.Arr(st, "agents").Length == 0, "agents: [] until the bridge sets them");
+            m.SetAgents(new List<AgentLink> { new AgentLink { Kind = "claude", Linked = true }, new AgentLink { Kind = "codex" }, new AgentLink { Kind = "wsl:Ubuntu", Linked = true } });
+            int n = phone.N;
+            m.SetAgents(new List<AgentLink> { new AgentLink { Kind = "claude", Linked = true }, new AgentLink { Kind = "codex" }, new AgentLink { Kind = "wsl:Ubuntu", Linked = true } });
+            Eq(n, phone.N, "same agents: no publish");
+            st = Json.Parse(phone.Last) as Dictionary<string, object>;
+            var ag = Json.Arr(st, "agents");
+            Ok(ag.Length == 3 && Json.Str(ag[0], "kind") == "claude" && Json.True(ag[0], "linked") && !Json.True(ag[1], "linked") && Json.Str(ag[2], "kind") == "wsl:Ubuntu", "agents[] kind/linked");
+            // Missing fields: model only; no ctx, no cost; quota kept from before
+            m.OnHook(usage("{\"hook_event_name\":\"Usage\",\"session_id\":\"u1\",\"model\":\"Sonnet 4.5\"}"));
+            st = Json.Parse(m.StateJson()) as Dictionary<string, object>;
+            s = Array.Find(Json.Arr(st, "sessions"), x => Json.Str(x, "project") == "demo");
+            Ok(Json.Str(s, "model") == "Sonnet 4.5" && Json.Obj(s, "ctx") == null && !((Dictionary<string, object>)s).ContainsKey("cost"), "missing ctx/cost left out");
+            Ok(Json.Obj(st, "quota") != null, "event without windows keeps the quota");
+            // Other agents' usage and unknown sessions never touch sessions
+            m.OnHook(new HookEvent { Agent = "codex", Name = "Usage", SessionId = "u1", Data = Json.Parse("{\"model\":\"x\"}") as Dictionary<string, object> });
+            Eq("Sonnet 4.5", m.UsageOf("u1").Model, "codex usage ignored");
+            for (int i = 0; i < Manager.UsageMax + 5; i++) m.OnHook(usage("{\"session_id\":\"z" + i + "\",\"model\":\"m\"}"));
+            Ok(m.UsageOf("z0") == null && m.UsageOf("z" + (Manager.UsageMax + 4)) != null, "usage kept for at most " + Manager.UsageMax + " sessions");
+            Eq(1, m.Sessions.Count, "usage made no sessions");
         }
     }
 }

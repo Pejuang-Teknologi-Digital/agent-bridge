@@ -18,7 +18,7 @@ import id.pejuang.agentbridge.AskState
 import id.pejuang.agentbridge.Confirm
 import id.pejuang.agentbridge.Finished
 import id.pejuang.agentbridge.Icon
-import id.pejuang.agentbridge.MainActivity
+import id.pejuang.agentbridge.shortModel
 import id.pejuang.agentbridge.Pc
 import id.pejuang.agentbridge.R
 import id.pejuang.agentbridge.Request
@@ -28,6 +28,15 @@ private val AMBER = Color.rgb(255, 159, 10)
 
 // Camera gap plus the rounded end
 private const val SIDE_DP = 26f
+// Project name beside the lens, at most
+private const val MAX_TEXT_DP = 84f
+
+// Context bar colour: calm, then amber, then red
+internal fun ctxColor(ui: Ui, pct: Int) = when {
+    pct >= 90 -> Color.rgb(255, 69, 58)
+    pct >= 75 -> AMBER
+    else -> ui.ink
+}
 
 // Short text beside the camera, sized to its words
 private fun textWing(ui: Ui, s: String) = (ui.wide(s, ui.compact) + ui.dp(SIDE_DP)).coerceIn(ui.dp(40f), ui.dp(110f))
@@ -348,17 +357,26 @@ class WorkScene(host: Host, private val pc: Pc) : Scene(host) {
     private val tmp = RectF()
     private var key = ""
     private var text = ""
+    // Model and context beside the lens on the other side (protocol 6)
+    private var side = ""
+    private var pct = -1
     // Swiped away until another session starts or stops
     private var snoozed = ""
 
     private fun load(): Boolean {
         val busy = if (pc.online) pc.runs.filter { it.state == "working" } else emptyList()
         key = busy.joinToString("\u0001") { "${it.handle}:${it.project}" }
-        if (busy.isEmpty()) { text = ""; return false }
+        if (busy.isEmpty()) { text = ""; side = ""; pct = -1; return false }
         val first = busy.first()
         text = first.project.ifEmpty { first.agent } + if (busy.size > 1) " +${busy.size - 1}" else ""
+        pct = first.ctx?.pct ?: -1
+        side = listOf(shortModel(first.model).substringBefore(' '), if (pct >= 0) "$pct%" else "").filter { it.isNotEmpty() }.joinToString(" ")
         return true
     }
+
+    // Spinner and project on the left, model and context on the right
+    private fun leftNeed() = ui.dp(20f) + ui.dp(6f) + min(ui.wide(text, ui.compact), ui.dp(MAX_TEXT_DP)) + ui.dp(SIDE_DP)
+    private fun rightNeed() = if (side.isEmpty()) 0f else min(ui.wide(side, ui.compact), ui.dp(64f)) + (if (pct >= 0) ui.dp(18f) else 0f) + ui.dp(SIDE_DP)
 
     override fun live(): Boolean {
         if (!load()) { snoozed = ""; return false }
@@ -369,24 +387,45 @@ class WorkScene(host: Host, private val pc: Pc) : Scene(host) {
     override val gapMs get() = 33L
     override fun dismissable() = true
     override fun dismiss() { load(); snoozed = key }
-    override fun wing() = textWing(ui, text)
+    override fun wing(): Float {
+        load()
+        return kotlin.math.max(leftNeed(), rightNeed()).coerceIn(ui.dp(40f), ui.dp(MAX_TEXT_DP + 46f))
+    }
 
     override fun drawCompact(c: Canvas, left: RectF, right: RectF, a: Float) {
-        val s = min(left.height(), ui.dp(24f))
-        val r = s / 2 - ui.dp(2f)
+        val s = min(left.height(), ui.dp(20f))
+        val r = s / 2 - ui.dp(1.5f)
         val cx = left.left + s / 2
         val cy = left.centerY()
-        ui.stroke.strokeWidth = ui.dp(3f)
+        ui.stroke.strokeWidth = ui.dp(2.5f)
         ui.stroke.color = ui.alpha(ui.fill, a * 1.6f)
         c.drawCircle(cx, cy, r, ui.stroke)
         ui.stroke.color = ui.alpha(ui.ink, a)
         tmp.set(cx - r, cy - r, cx + r, cy + r)
         c.drawArc(tmp, SystemClock.uptimeMillis() % 1200 * 0.3f, 90f, false, ui.stroke)
-        tail(ui, c, text, right, a)
+        val tx = left.left + s + ui.dp(6f)
+        ui.text(c, text, ui.compact, tx, ui.baseline(ui.compact, cy), left.right - tx, a)
+        if (side.isEmpty()) return
+        var end = right.right
+        if (pct >= 0) {
+            // Context ring: how full the window is
+            val rr = min(right.height(), ui.dp(14f)) / 2
+            val rx = end - rr
+            ui.stroke.strokeWidth = ui.dp(2f)
+            ui.stroke.color = ui.alpha(ui.fill, a * 1.6f)
+            c.drawCircle(rx, cy, rr - ui.dp(1f), ui.stroke)
+            ui.stroke.color = ui.alpha(ctxColor(ui, pct), a)
+            tmp.set(rx - rr + ui.dp(1f), cy - rr + ui.dp(1f), rx + rr - ui.dp(1f), cy + rr - ui.dp(1f))
+            c.drawArc(tmp, -90f, 360f * pct / 100f, false, ui.stroke)
+            end = rx - rr - ui.dp(5f)
+        }
+        val w = min(ui.wide(side, ui.compact), end - right.left)
+        ui.text(c, side, ui.compact, end - w, ui.baseline(ui.compact, cy), w, a)
     }
 
+    // Tap: the agent panel, right on the notch
     override fun tapCompact(): Boolean {
-        host.open(Intent(host.ctx, MainActivity::class.java))
+        host.expand()
         return true
     }
 

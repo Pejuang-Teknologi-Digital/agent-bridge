@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"agentbridge/internal/agents"
+	"agentbridge/internal/config"
 	"agentbridge/internal/ojson"
 )
 
@@ -16,7 +17,10 @@ func fakeHome(t *testing.T) string {
 	Home = func() string { return home }
 	Getenv = func(string) string { return "" }
 	Exe = func() string { return filepath.Join(home, "bin", "agent-bridge.exe") }
+	store := filepath.Join(home, "appdata")
+	StoreDir = func() string { return store }
 	t.Cleanup(func() {
+		StoreDir = config.Dir
 		Home = func() string { h, _ := os.UserHomeDir(); return h }
 		Getenv = os.Getenv
 	})

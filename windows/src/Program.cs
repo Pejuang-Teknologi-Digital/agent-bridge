@@ -21,6 +21,9 @@ namespace AgentBridge
             // Hook command for Codex, Gemini, WSL: no window, no mutex taken
             if (args.Length > 0 && args[0] == AgentSetup.RelayFlag)
                 return Relay.Run(args, Console.OpenStandardInput(), Console.OpenStandardOutput());
+            // Claude Code statusLine: model, context and plan usage to the app, then the old status line
+            if (args.Length > 0 && StatusLine.IsFlag(args[0]))
+                return StatusLine.Run(Console.IsInputRedirected ? Console.OpenStandardInput() : null, Console.OpenStandardOutput());
 
             bool login = Array.IndexOf(args, "--login") >= 0;
             bool created;
@@ -55,6 +58,8 @@ namespace AgentBridge
 
                 Island.OpenPrefs = ShowPrefs;
                 island = new Island(bridge);
+                Island.Recenter = () => { island.ResetPlace(); RebuildTray(); };
+                island.Moved += RebuildTray;
                 tray = MakeTray();
                 bridge.M.Changed += () => Post(UpdateTray);
                 bridge.Changed += () => Post(UpdateTray);
@@ -96,6 +101,8 @@ namespace AgentBridge
                 RebuildTray();
             });
             menu.Items.Add(hide);
+            // Dragged away from the middle (or to another screen): one click back
+            if (!island.Centered) menu.Items.Add(new ToolStripMenuItem(Lang.T("Kembalikan ke tengah"), null, delegate { island.ResetPlace(); RebuildTray(); }));
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(new ToolStripMenuItem(Lang.T("Pengaturan") + "…", null, delegate { ShowPrefs(null); }));
             menu.Items.Add(new ToolStripMenuItem(Lang.T("Keluar"), null, delegate { Application.Exit(); }));

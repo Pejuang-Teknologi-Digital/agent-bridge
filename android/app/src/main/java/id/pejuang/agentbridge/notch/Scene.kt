@@ -24,6 +24,19 @@ interface Host {
 
     // Own words typed right on the island; null when cancelled
     fun input(hint: String, initial: String, done: (String?) -> Unit)
+
+    // The agent panel: opened from the idle or working pill, closed again
+    fun expand() {}
+    fun collapse() {}
+}
+
+// What the panel's Control page may change on the notch itself
+interface Controls {
+    val eyes: Boolean
+    val moved: Boolean
+    fun eyes(on: Boolean)
+    fun hideHour()
+    fun home()
 }
 
 // One thing the island can show

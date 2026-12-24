@@ -129,5 +129,8 @@ class Link : Service() {
 
         // A full page opened or closed: the island steps aside
         fun poke() { instance?.island?.refresh() }
+
+        // Eyes, position or hiding changed in the settings
+        fun look() { instance?.island?.lookChanged() }
     }
 }

@@ -28,6 +28,10 @@ Build tim (dari Releases repo privat) sudah berisi alamat relay dan kode tim. Ti
 
 ### macOS
 
+> Belum ada build Mac di Actions? Bangun langsung di Mac tim: pasang Go dan `xcode-select --install`, lalu
+> `cd desktop && ./build-mac.sh` (minta alamat relay dan kode tim, hasilnya di `desktop/dist/`). Kode tim ikut
+> tertanam: jangan bagikan hasilnya ke luar tim.
+
 1. Unduh `agent-bridge-macos-universal.dmg` (Apple Silicon dan Intel), buka, seret **AgentBridge** ke
    **Applications**, lalu Eject disk image-nya.
 2. Buka AgentBridge dari Applications. Aplikasi belum ditandatangani Apple (hanya tanda tangan ad-hoc),

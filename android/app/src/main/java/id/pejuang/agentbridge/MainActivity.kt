@@ -64,7 +64,7 @@ class MainActivity : Page() {
         rebuild()
     }
 
-    private fun stamp() = pc.run { "$paired$online$relayed$name" + asks.joinToString { "${it.id}" } + runs.joinToString { "${it.handle}${it.state}${it.activity}${it.waiting.size}${it.wait}" } + done.joinToString { "${it.id}${it.waiting}" } }
+    private fun stamp() = pc.run { "$paired$online$relayed$name" + asks.joinToString { "${it.id}" } + runs.joinToString { "${it.handle}${it.state}${it.activity}${it.waiting.size}${it.wait}${it.model}${it.ctx?.pct}" } + quota?.let { q -> "${q.fiveHour?.pct}${q.sevenDay?.pct}" }.orEmpty() + done.joinToString { "${it.id}${it.waiting}" } }
 
     override fun build() {
         seen = stamp()
@@ -230,7 +230,7 @@ class MainActivity : Page() {
             val g = group()
             for (r in pc.runs) {
                 val title = r.project.ifEmpty { r.agent }
-                val detail = listOf(if (r.project.isEmpty()) "" else r.agent, r.activity).filter { it.isNotEmpty() }.joinToString(" · ") +
+                val detail = listOf(if (r.project.isEmpty()) "" else r.agent, shortModel(r.model), r.ctx?.let { "${it.pct}%" }.orEmpty(), r.activity).filter { it.isNotEmpty() }.joinToString(" · ") +
                     if (r.waiting.isNotEmpty()) " · " + resources.getQuantityString(R.plurals.queue_n, r.waiting.size, r.waiting.size) else ""
                 row(g, title, detail, chip(SessionPage.state(this, r.state), SessionPage.tone(r.state)), Icon.Code, key = "run.${r.handle}.${r.project}") {
                     SessionPage.open(this, r.handle, r.project)
@@ -296,6 +296,15 @@ class MainActivity : Page() {
             else -> getString(R.string.pc_offline, name)
         }, 13f, withAlpha(white, 170)).apply { setLineSpacing(0f, 1.1f) },
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dpi(4f) })
+        // Plan limits from the laptop (protocol 6)
+        val q = pc.quota
+        if (pc.online && q != null) {
+            val parts = listOfNotNull(q.fiveHour?.let { getString(R.string.notch_quota_5h, it.pct) }, q.sevenDay?.let { getString(R.string.notch_quota_7d, it.pct) })
+            val at = q.fiveHour?.resetsAt?.takeIf { it > System.currentTimeMillis() }
+            val line = parts.joinToString(" · ") + if (at != null) " · " + getString(R.string.notch_resets, Words.time(at, this@MainActivity)) else ""
+            addView(text(line, 13f, withAlpha(white, 200), bold = true),
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dpi(10f) })
+        }
     }
 
     // HyperOS/MIUI and friends kill background apps unless autostart is on: one hint, once

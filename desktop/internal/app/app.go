@@ -120,15 +120,20 @@ func (a *App) Start() {
 		a.startLAN()
 	}
 	a.startRelay()
+	go a.refreshAgents()
 	go func() {
 		t := time.NewTicker(30 * time.Second)
 		defer t.Stop()
-		for {
+		for n := 1; ; n++ {
 			select {
 			case <-a.stop:
 				return
 			case <-t.C:
 				a.Mgr.Tick()
+				// Agents linked by hand or by the other build: every 2 minutes
+				if n%4 == 0 {
+					a.refreshAgents()
+				}
 				a.changed()
 			}
 		}
@@ -369,7 +374,13 @@ type Status struct {
 	Errors       []string    `json:"errors"`
 	Agents       []AgentInfo `json:"agents"`
 	WSL          []string    `json:"wsl"`
+	// Protocol 6 numbers from the Claude Code statusLine
+	Live  []core.LiveUsage `json:"live"`
+	Quota *core.QuotaView  `json:"quota"`
 }
+
+// TepiNote: the Claude row note when Tepi also hooks the same Claude config.
+const TepiNote = "Tepi juga memasang hook di Claude Code ini: izin bisa muncul dua kali. Pakai salah satu saja."
 
 func (a *App) Status() Status {
 	a.mu.Lock()
@@ -391,12 +402,18 @@ func (a *App) Status() Status {
 		}
 	}
 	st.Agents = a.Agents()
+	st.Live, st.Quota = a.Mgr.Usage()
 	return st
 }
 
 // Agents: Claude Code (http hooks), then the command-based kinds offered on this OS.
 func (a *App) Agents() []AgentInfo {
-	list := []AgentInfo{{ID: "claude", Label: "Claude Code", Note: "berlaku di sesi baru",
+	note := "berlaku di sesi baru"
+	// Both apps on one Claude config: every permission asks twice
+	if setup.TepiClaude() {
+		note = TepiNote
+	}
+	list := []AgentInfo{{ID: "claude", Label: "Claude Code", Note: note,
 		Present: len(setup.ClaudeProfiles()) > 0, Linked: setup.ClaudeInstalled(a.S.HookPort, a.S.HookToken)}}
 	for _, k := range agents.All {
 		if k.ID == "claude" {
@@ -409,6 +426,7 @@ func (a *App) Agents() []AgentInfo {
 
 // Connect installs hooks for one agent. Only ever called from a user click.
 func (a *App) Connect(id string) (string, error) {
+	defer a.refreshAgents()
 	if id == "claude" {
 		n, err := setup.ClaudeInstall(a.S.HookPort, a.S.HookToken)
 		if err != nil {
@@ -428,6 +446,7 @@ func (a *App) Connect(id string) (string, error) {
 
 // Disconnect removes one agent's hooks. Only ever called from a user click.
 func (a *App) Disconnect(id string) error {
+	defer a.refreshAgents()
 	if id == "claude" {
 		return setup.ClaudeRemove()
 	}
@@ -454,6 +473,7 @@ func (a *App) WSLInstall(distro string) (string, error) {
 	s := a.S
 	a.mu.Unlock()
 	config.Save(s)
+	a.refreshAgents()
 	return names, nil
 }
 
@@ -470,6 +490,7 @@ func (a *App) WSLRemove(distro string) error {
 	s := a.S
 	a.mu.Unlock()
 	config.Save(s)
+	a.refreshAgents()
 	return err
 }
 
@@ -506,4 +527,21 @@ func itoa(n int) string {
 		b = append([]byte{'-'}, b...)
 	}
 	return string(b)
+}
+
+// refreshAgents tells the phone which agents are linked on this PC (protocol 6 "agents").
+func (a *App) refreshAgents() {
+	var list []core.AgentLink
+	for _, ag := range a.Agents() {
+		if ag.Present || ag.Linked {
+			list = append(list, core.AgentLink{Kind: ag.ID, Linked: ag.Linked})
+		}
+	}
+	a.mu.Lock()
+	wsl := append([]string(nil), a.S.WSL...)
+	a.mu.Unlock()
+	for _, d := range wsl {
+		list = append(list, core.AgentLink{Kind: "wsl:" + d, Linked: true})
+	}
+	a.Mgr.SetAgents(list)
 }

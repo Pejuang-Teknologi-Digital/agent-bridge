@@ -191,4 +191,32 @@
     <string name="chat_old">Perbarui agent-bridge di laptop untuk melihat percakapan di sini.</string>
     <string name="chat_more">Pesan lama ada di PC.</string>
     <string name="chat_claude_only">Hanya sesi Claude Code yang menampilkan percakapan dan menerima perintah.</string>
+
+    <!-- Notch panel -->
+    <string name="notch_panel">Panel agen</string>
+    <string name="notch_tab_agents">Agen</string>
+    <string name="notch_tab_queue">Antrean</string>
+    <string name="notch_tab_control">Kontrol</string>
+    <string name="notch_offline">Laptop tidak terjangkau</string>
+    <string name="notch_no_sessions">Tidak ada sesi agen</string>
+    <string name="notch_token_hint">Hubungkan ulang agen di laptop untuk melihat token</string>
+    <string name="notch_quota_5h">5 jam %1$d%%</string>
+    <string name="notch_quota_7d">7 hari %1$d%%</string>
+    <string name="notch_resets">reset %1$s</string>
+    <string name="notch_queue_empty">Belum ada perintah dalam antrean</string>
+    <string name="notch_queue_tip">Ketuk sesi di tab Agen untuk kirim perintah</string>
+    <string name="notch_eyes">Mata di notch</string>
+    <string name="notch_hide_hour">Sembunyikan 1 jam</string>
+    <string name="notch_home">Kembalikan ke kamera</string>
+    <string name="notch_open_app">Buka Agent Bridge</string>
+    <string name="notch_send">Kirim perintah</string>
+    <string name="notch_open_chat">Buka chat</string>
+    <string name="notch_loading">Memuat…</string>
+    <string name="adv_eyes">Mata di notch</string>
+    <string name="adv_eyes_sub">Berkedip dan melirik saat diam</string>
+    <string name="adv_notch_home">Notch digeser</string>
+    <string name="adv_notch_home_sub">Seret notch saat diam, atau ketuk dua kali untuk mengembalikannya</string>
+    <string name="adv_notch_home_go">Kembalikan ke kamera</string>
+    <string name="adv_notch_hidden">Notch disembunyikan sampai %1$s</string>
+    <string name="adv_notch_show">Tampilkan</string>
 </resources>

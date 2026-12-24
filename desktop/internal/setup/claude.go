@@ -134,7 +134,7 @@ func ClaudeInstalled(port int, token string) bool {
 	}
 	for _, dir := range profiles {
 		root := Load(filepath.Join(dir, "settings.json"))
-		if root == nil || !hasOursClaude(root, port, token) {
+		if root == nil || !hasOursClaude(root, port, token) || !IsOursStatus(ojson.Get(root, "statusLine")) {
 			return false
 		}
 	}
@@ -143,6 +143,10 @@ func ClaudeInstalled(port int, token string) bool {
 
 // ClaudeInstall writes hooks into every profile; returns the profile count.
 func ClaudeInstall(port int, token string) (int, error) {
+	cmd, err := StatusCommand()
+	if err != nil {
+		return 0, err
+	}
 	done := 0
 	for _, dir := range ClaudeProfiles() {
 		file := filepath.Join(dir, "settings.json")
@@ -161,6 +165,10 @@ func ClaudeInstall(port int, token string) (int, error) {
 			groups = append(groups, ojson.New("hooks", []any{ClaudeHandler(ev, port, token)}))
 			hooks.Set(ev, groups)
 		}
+		// Status line too (model, context, quota); the user's own one is kept and chained
+		if err := statusInstall(dir, root, cmd); err != nil {
+			return done, err
+		}
 		if err := Save(file, root); err != nil {
 			return done, err
 		}
@@ -174,14 +182,16 @@ func ClaudeInstall(port int, token string) (int, error) {
 
 // ClaudeRemove takes agent-bridge hooks out of every profile.
 func ClaudeRemove() error {
+	store := loadStatusStore()
+	defer saveStatusStore(store)
 	for _, dir := range ClaudeProfiles() {
 		file := filepath.Join(dir, "settings.json")
 		root := Load(file)
+		changed := statusRemove(dir, root, store)
 		if root == nil {
 			continue
 		}
 		hooks := hooksOf(root, false)
-		changed := false
 		for _, ev := range claudeEvents {
 			if !hooks.Has(ev) {
 				continue
@@ -218,6 +228,9 @@ func ClaudeRemove() error {
 func ClaudeHasAny() bool {
 	for _, dir := range ClaudeProfiles() {
 		root := Load(filepath.Join(dir, "settings.json"))
+		if IsOursStatus(ojson.Get(root, "statusLine")) {
+			return true
+		}
 		hooks := hooksOf(root, false)
 		for _, ev := range claudeEvents {
 			if len(stripClaude(hooks, ev)) != len(ojson.Arr(hooks, ev)) {

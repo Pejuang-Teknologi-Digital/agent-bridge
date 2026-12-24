@@ -60,6 +60,8 @@ namespace AgentBridge
             ApplyLan();
             ApplyRelay();
             M.Refresh();
+            // Protocol 6 "agents": now, then every 2 minutes (links made by hand or by the Go build)
+            agentTimer = new System.Threading.Timer(delegate { RefreshAgentsSoon(); }, null, 0, 120000);
             // Back on a network, or awake again: the relay dials at once
             NetworkChange.NetworkAddressChanged += delegate { Nudge(); };
             NetworkChange.NetworkAvailabilityChanged += delegate { Nudge(); };
@@ -70,8 +72,11 @@ namespace AgentBridge
 
         void Nudge() { var r = RelayClient; if (r != null) r.Reconnect(); }
 
+        System.Threading.Timer agentTimer;
+
         public void Stop()
         {
+            if (agentTimer != null) agentTimer.Dispose();
             SystemEvents.PowerModeChanged -= OnPower;
             M.ReleaseAll();
             M.ReleaseApprovals();
@@ -171,13 +176,17 @@ namespace AgentBridge
 
         // Agents
 
-        public class AgentRow { public string Id, Label; public bool Present, Linked; }
+        // Warn: shown in Settings (Tepi's hooks in the same Claude profiles)
+        public class AgentRow { public string Id, Label, Warn; public bool Present, Linked; }
 
         public List<AgentRow> Agents()
         {
             var list = new List<AgentRow>();
             bool claude = HookSetup.Profiles().Count > 0;
-            list.Add(new AgentRow { Id = "claude", Label = "Claude Code", Present = claude, Linked = claude && HookSetup.Installed(C.HookPort, C.HookToken) });
+            string warn = null;
+            try { if (claude && HookSetup.TepiPresent()) warn = Lang.T("Tepi juga memasang hook di Claude Code ini: izin bisa muncul dua kali. Pakai salah satu saja."); }
+            catch (Exception ex) { Log.Write("tepi check: " + ex.Message); }
+            list.Add(new AgentRow { Id = "claude", Label = "Claude Code", Present = claude, Linked = claude && HookSetup.Installed(C.HookPort, C.HookToken), Warn = warn });
             foreach (var id in AgentSetup.Ids)
             {
                 bool present = false, linked = false;
@@ -193,12 +202,58 @@ namespace AgentBridge
         {
             try { return id == "claude" ? HookSetup.Install(C.HookPort, C.HookToken) : AgentSetup.Install(id); }
             catch (Exception ex) { Log.Write("agent setup: " + ex); return Fmt.OneLine(ex.Message, 80); }
+            finally { RefreshAgentsSoon(); }
         }
 
         public void Disconnect(string id)
         {
             try { if (id == "claude") HookSetup.Remove(); else AgentSetup.Remove(id); }
             catch (Exception ex) { Log.Write("agent remove: " + ex); }
+            RefreshAgentsSoon();
+        }
+
+        // WSL distros with hooks (config "wsl", same list as the Go build)
+        public void WslLinked(string distro, bool on)
+        {
+            var list = C.List("wsl");
+            list.Remove(distro);
+            if (on) list.Add(distro);
+            C.Set("wsl", list.ToArray());
+            C.Save();
+            RefreshAgentsSoon();
+        }
+
+        // Protocol 6 "agents": present or linked agents, then WSL distros (never wsl.exe here)
+        public List<AgentLink> AgentLinks()
+        {
+            var list = new List<AgentLink>();
+            foreach (var a in Agents())
+                if (a.Present || a.Linked) list.Add(new AgentLink { Kind = a.Id, Linked = a.Linked });
+            foreach (var d in C.List("wsl"))
+                if (AgentWsl.ValidName(d)) list.Add(new AgentLink { Kind = "wsl:" + d, Linked = true });
+            return list;
+        }
+
+        int refreshWanted, refreshing;
+
+        // Reads agent config files: off the caller's thread; a request during a run runs it again
+        public void RefreshAgentsSoon()
+        {
+            System.Threading.Interlocked.Exchange(ref refreshWanted, 1);
+            if (System.Threading.Interlocked.Exchange(ref refreshing, 1) == 1) return;
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    while (System.Threading.Interlocked.Exchange(ref refreshWanted, 0) == 1) M.SetAgents(AgentLinks());
+                }
+                catch (Exception ex) { Log.Write("agents refresh: " + ex.Message); }
+                finally
+                {
+                    System.Threading.Interlocked.Exchange(ref refreshing, 0);
+                    if (System.Threading.Volatile.Read(ref refreshWanted) == 1) RefreshAgentsSoon();
+                }
+            });
         }
 
         // Every agent found on this PC; returns labels linked, errors in err

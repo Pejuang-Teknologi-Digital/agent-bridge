@@ -52,10 +52,10 @@ agentbridge://pair?[a=<ip:port>[,<ip:port>...]&]c=<CODE>[&r=<urlencoded relay ba
 
 Body caps: 64 KB (`/phone/push` 256 KB, `/phone/put` 1 MB). Unknown path: 404.
 
-### State `s` (protocol `pv: 5`)
+### State `s` (protocol `pv: 6`)
 
 ```json
-{"pv":5,"queueOn":true,"replyOn":false,"chatOn":true,
+{"pv":6,"queueOn":true,"replyOn":false,"chatOn":true,
  "approvals":[{"id":7,"agent":"Claude|Codex|Gemini","project":"web","tool":"Bash","key":"npm test",
    "note":"Run tests","detail":"npm test","flags":["jalan di latar"],"truncated":false,"cut":false,"risk":"",
    "kind":"permission|question|plan",
@@ -64,8 +64,11 @@ Body caps: 64 KB (`/phone/push` 256 KB, `/phone/put` 1 MB). Unknown path: 404.
    "similar":"Bash: npm test …"}],
  "sessions":[{"project":"web","state":"ready|working|waiting|done","activity":"…","similar":[{"label":"…","until":<ms>}],
    "id":12,"agent":"Claude","commands":true,"wait":"held|idle","waitUntil":<ms>,
-   "queue":[{"id":5,"text":"jalankan lint","at":<ms>,"state":"queued|sent","sentAt":<ms>}]}],
- "finished":[{"id":3,"agent":"Claude","project":"web","summary":"…","secs":45,"failed":false,"at":<ms>,"hold":true,"until":<ms>}]}
+   "queue":[{"id":5,"text":"jalankan lint","at":<ms>,"state":"queued|sent","sentAt":<ms>}],
+   "model":"Opus 4.7","ctx":{"used":84000,"size":200000,"pct":42},"cost":0.1235}],
+ "finished":[{"id":3,"agent":"Claude","project":"web","summary":"…","secs":45,"failed":false,"at":<ms>,"hold":true,"until":<ms>}],
+ "quota":{"five_hour":{"pct":31,"resetsAt":<ms>},"seven_day":{"pct":12,"resetsAt":<ms>}},
+ "agents":[{"kind":"claude","linked":true},{"kind":"codex","linked":false},{"kind":"wsl:Ubuntu","linked":true}]}
 ```
 
 `questions` only for `kind:"question"`, `plan`/`planCut` only for `kind:"plan"`, `similar` only when
@@ -85,6 +88,21 @@ Protocol 5 adds (older phones ignore them; a pv 5 phone hides the chat against a
   taken by a held Stop shows as sent at once. (A pv 4 phone shows sent items like queued ones.)
 - Top-level `replyOn` (Stop hold for phone replies; missing = false) and `chatOn` (conversation on the phone;
   missing = true).
+
+Protocol 6 adds (all optional, older phones ignore them; numbers come from the Claude Code status line, see
+"Status line" below, so they appear only for Claude Code sessions once its status line has run):
+
+- `sessions[].model`: model display name (`"Opus 4.7"`), ≤ 40 chars. Absent when unknown.
+- `sessions[].ctx`: context window `{"used":<tokens>,"size":<tokens>,"pct":<0-100 int>}`. Present only when `pct`
+  is known; `used` (input + cache creation + cache read tokens of the last request) and `size` (window size) only
+  when known.
+- `sessions[].cost`: session cost in USD (`total_cost_usd`, 4 decimals). Absent when unknown.
+- Top-level `quota`: account plan usage `{"five_hour":{"pct":<int>,"resetsAt":<unix ms>},"seven_day":{…}}` from the
+  latest status line that carried rate limits (any session, any profile). `resetsAt` may be missing; a window whose
+  `resetsAt` has passed is left out; `quota` is left out when no window is left or the data is older than 7 days.
+- Top-level `agents`: `[{"kind":"claude"|"codex"|"gemini"|…|"wsl:<distro>","linked":bool}]`, the agents found
+  (present or linked) on this PC; `wsl:<distro>` for every distro hooks were installed in (always `linked:true`).
+  Always present, maybe `[]`. Refreshed at start, after Hubungkan/Lepas and every ~2 minutes.
 
 ### `/phone/decide`
 
@@ -177,3 +195,48 @@ laptop -> relay  {"t":"res","rid":"1a","status":200,
 `agent-bridge --ab-relay <agent>` command used by Codex, Gemini, WSL and SSH), header
 `X-Bridge-Token: <token>`. Hook stdout rules are those of Tepi (`desktop/internal/core/ask.go`,
 tests in `ask_test.go` / `e2e_test.go`); empty body always means "ask in the terminal".
+
+### Status line (local, protocol 6)
+
+"Hubungkan" for Claude Code also sets `statusLine` in every profile (`~/.claude`, `~/.claude-*`) to
+
+```
+"C:/…/AgentBridge.exe" --ab-statusline      (Windows island; forward slashes, double quotes)
+"C:/…/agent-bridge.exe" --ab-statusline     (Go build on Windows)
+'/…/agent-bridge' --ab-statusline           (Go build on macOS/Linux)
+```
+
+`AgentBridge.exe --statusline` and `agent-bridge statusline` are accepted too. A statusLine whose `command` ends
+with ` --ab-statusline` is ours (either build); Tepi's `"…Tepi.exe" --statusline` is not. `padding` and
+`refreshInterval` of the user's old line are copied into ours.
+
+The command reads Claude Code's statusLine JSON from stdin (≤ 1 MB) and:
+
+1. If the app runs (Windows: its mutex), posts one event to `/hook` with `X-Bridge-Token`, 250 ms at most
+   (Claude Code never waits on it):
+   ```json
+   {"hook_event_name":"Usage","session_id":"…","model":"Opus 4.7","ctx":{"used":84000,"size":200000,"pct":42},
+    "cost":0.1235,"five_hour":{"pct":31,"resetsAt":<unix ms>},"seven_day":{"pct":12,"resetsAt":<unix ms>}}
+   ```
+   Unknown fields are left out. From the input: `model.display_name`; `context_window.context_window_size`,
+   `context_window.used_percentage` (else used×100/size), used = `current_usage.input_tokens +
+   cache_creation_input_tokens + cache_read_input_tokens` (else pct×size/100); `cost.total_cost_usd`;
+   `rate_limits.five_hour|seven_day.used_percentage` and `resets_at` (unix s → ms). Sent only with a session id or
+   a quota window. The hub answers 200 at once; the manager never creates a session or changes its state for it,
+   keeps the numbers per `session_id` (64 at most) and republishes only when a phone-visible value changed.
+2. Runs the user's previous statusLine command (stored, see below) with the same stdin through the shell Claude Code
+   uses (Git Bash on Windows, else PowerShell; `/bin/sh -c` elsewhere), env `AGENT_BRIDGE_STATUSLINE=1` (a chained
+   copy of ours never chains again), timeout 4 s (killed), stdout capped at 16 KB, and prints its output as is.
+   This also chains Tepi's status line when it was the previous one.
+3. Without a previous line (or empty output) prints its own: `Opus 4.7 · ctx 42% · 5j 31% · 7h 12%`.
+   Always exit 0; errors print nothing.
+
+Profile of a run: `CLAUDE_CONFIG_DIR` folder name, else the `.claude*` segment of `transcript_path`, else `.claude`.
+
+Store: `<config dir>/statusline.json` (`%APPDATA%\agent-bridge`, shared by both builds):
+`{"<profile>":{"had":true,"value":<old statusLine, verbatim>}}` (`had:false` = there was none). Profile key =
+folder name lower-cased, only `a-z 0-9 . _ -`, ≤ 40 chars. Written before settings.json changes, never overwritten
+while ours is installed. "Lepas" puts `value` back (or removes `statusLine` when `had` is false) only if the
+current line is still ours, then drops the record; the file is deleted when empty. Claude Code counts as linked
+only when the hooks and our statusLine are both in every profile. When Tepi's hooks (`X-Tepi-Token`) or status
+line are found in a Claude profile, the settings show a warning: both apps would answer the same permissions.

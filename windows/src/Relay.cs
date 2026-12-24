@@ -71,7 +71,9 @@ namespace AgentBridge
         }
 
         // Raw socket: no proxy lookup; "" on any failure
-        public static string Post(int port, string token, string path, byte[] body, int timeoutMs)
+        public static string Post(int port, string token, string path, byte[] body, int timeoutMs) { return Post(port, token, path, body, timeoutMs, 1000); }
+
+        public static string Post(int port, string token, string path, byte[] body, int timeoutMs, int connectMs)
         {
             if (string.IsNullOrEmpty(token) || port <= 0) return "";
             try
@@ -79,7 +81,7 @@ namespace AgentBridge
                 using (var c = new TcpClient())
                 {
                     var ar = c.BeginConnect(IPAddress.Loopback, port, null, null);
-                    if (!ar.AsyncWaitHandle.WaitOne(1000)) return "";
+                    if (!ar.AsyncWaitHandle.WaitOne(connectMs)) return "";
                     c.EndConnect(ar);
                     c.SendTimeout = c.ReceiveTimeout = timeoutMs;
                     var st = c.GetStream();

@@ -40,12 +40,55 @@ class AskQuestion(val question: String, val header: String, val multi: Boolean, 
 class QueueItem(val id: Int, val text: String, val at: Long, val sent: Boolean = false, val sentAt: Long = 0L)
 // handle: sessions[].id (protocol 4, 0 on older laptops); commands: the agent can take queued commands
 // wait (protocol 5): "held" (Stop held for a phone reply until waitUntil ms), "idle" (nothing holds it), "" while it works
+// model, ctx (protocol 6, optional): model id and context window use
 class AgentRun(val handle: Int, val agent: String, val project: String, val state: String, val activity: String,
     val similar: List<Pair<String, Long>> = emptyList(), val commands: Boolean = false, val queue: List<QueueItem> = emptyList(),
-    val wait: String = "", val waitUntil: Long = 0L) {
+    val wait: String = "", val waitUntil: Long = 0L, val model: String = "", val ctx: CtxUse? = null) {
     // Still waiting to go in (sent ones are listed too)
     val waiting get() = queue.filter { !it.sent }
 }
+// Context window of a session (protocol 6): tokens used of size, pct 0..100
+class CtxUse(val used: Long, val size: Long, val pct: Int)
+// Agent kind the laptop has hooks for (protocol 6): claude, codex, gemini, wsl:<distro>, ...
+class AgentLink(val kind: String, val linked: Boolean) {
+    // For display: "Claude", "Codex", "WSL Ubuntu"
+    val name get() = when {
+        kind.startsWith("wsl:") -> "WSL " + kind.substringAfter(':')
+        kind.isEmpty() -> "?"
+        else -> kind.replaceFirstChar { it.uppercase() }
+    }
+}
+// Plan limit window (protocol 6): pct 0..100 used, resetsAt ms (0 unknown)
+class Usage(val pct: Int, val resetsAt: Long)
+class Quota(val fiveHour: Usage?, val sevenDay: Usage?)
+
+private val MODEL_VER = Regex("^[-_ ]?(\\d+)(?:[-._](\\d{1,2}))?(?!\\d)")
+
+// "claude-opus-4-5-20251101" -> "Opus 4.5"; other ids shortened
+fun shortModel(raw: String): String {
+    val m = raw.trim()
+    if (m.isEmpty()) return ""
+    val low = m.lowercase()
+    for (fam in listOf("opus", "sonnet", "haiku", "fable")) {
+        val at = low.indexOf(fam)
+        if (at < 0) continue
+        // Version digits after the family name: 4-5, 4.5, 4
+        val ver = MODEL_VER.find(low.substring(at + fam.length))
+        val v = ver?.let { r -> r.groupValues[1] + r.groupValues[2].let { d -> if (d.isEmpty()) "" else ".$d" } }
+        return fam.replaceFirstChar { it.uppercase() } + if (v != null) " $v" else ""
+    }
+    val cut = m.removePrefix("claude-").removePrefix("models/")
+    return if (cut.length > 14) cut.take(13) + "\u2026" else cut
+}
+
+// 84000 -> "84k", 1200000 -> "1.2M"
+fun shortTokens(n: Long): String = when {
+    n >= 10_000_000L -> "${n / 1_000_000L}M"
+    n >= 1_000_000L -> String.format(java.util.Locale.ROOT, "%.1fM", n / 1_000_000.0)
+    n >= 1000L -> "${(n + 500L) / 1000L}k"
+    else -> n.toString()
+}
+
 // One line of a session's conversation (protocol 5); role: user, assistant, tool, phone
 class ChatLine(val seq: Long, val role: String, val text: String, val at: Long)
 // more: older lines exist on the laptop; off: the laptop does not show the conversation;
@@ -83,6 +126,12 @@ class Pc(private val context: Context, private val vault: Vault, private val pre
     @Volatile var done: List<AgentDone> = emptyList()
         private set
     @Volatile var online = false
+        private set
+    // Agent kinds on the laptop and their hooks (protocol 6; empty on older laptops)
+    @Volatile var agents: List<AgentLink> = emptyList()
+        private set
+    // Plan limits (protocol 6; null when the laptop does not know)
+    @Volatile var quota: Quota? = null
         private set
     // Command queue switched on in the desktop settings (protocol 4)
     @Volatile var queueOn = false
@@ -353,6 +402,8 @@ class Pc(private val context: Context, private val vault: Vault, private val pre
         asks = emptyList()
         runs = emptyList()
         done = emptyList()
+        agents = emptyList()
+        quota = null
     }
 
     // Screen lit or network back: poll now, skip any pause
@@ -381,6 +432,40 @@ class Pc(private val context: Context, private val vault: Vault, private val pre
     private fun objects(o: JSONObject, name: String): List<JSONObject> {
         val a = o.optJSONArray(name) ?: JSONArray()
         return (0 until a.length()).mapNotNull { a.optJSONObject(it) }
+    }
+
+    // 0..100 given as a percent or a fraction
+    private fun pctOf(o: JSONObject, name: String): Int? {
+        if (!o.has(name) || o.isNull(name)) return null
+        val v = o.optDouble(name, Double.NaN)
+        if (v.isNaN()) return null
+        val p = if (v > 0.0 && v < 1.0) v * 100.0 else v
+        return Math.round(p).toInt().coerceIn(0, 100)
+    }
+
+    // Epoch seconds, ms, or an ISO time; 0 unknown
+    private fun timeOf(o: JSONObject, name: String): Long {
+        val raw = o.opt(name) ?: return 0L
+        val n = if (raw is Number) raw.toLong() else raw.toString().trim().toLongOrNull()
+        if (n != null) return if (n in 1 until 100_000_000_000L) n * 1000L else n.coerceAtLeast(0L)
+        val t = raw.toString().trim()
+        return try { java.time.OffsetDateTime.parse(t).toInstant().toEpochMilli() } catch (_: Exception) {
+            try { java.time.Instant.parse(t).toEpochMilli() } catch (_: Exception) { 0L }
+        }
+    }
+
+    private fun usageOf(o: JSONObject?): Usage? {
+        if (o == null) return null
+        val p = pctOf(o, "pct") ?: return null
+        return Usage(p, timeOf(o, "resetsAt"))
+    }
+
+    private fun ctxOf(o: JSONObject?): CtxUse? {
+        if (o == null) return null
+        val used = o.optLong("used", 0L).coerceAtLeast(0L)
+        val size = o.optLong("size", 0L).coerceAtLeast(0L)
+        val pct = pctOf(o, "pct") ?: if (size > 0L) ((used * 100L + size / 2) / size).toInt().coerceIn(0, 100) else return null
+        return CtxUse(used, size, pct)
     }
 
     private fun loop(gen: Int) {
@@ -437,7 +522,13 @@ class Pc(private val context: Context, private val vault: Vault, private val pre
                     objects(it, "similar").map { x -> x.optString("label") to x.optLong("until") },
                     it.optBoolean("commands", false),
                     objects(it, "queue").map { q -> QueueItem(q.optInt("id"), q.optString("text"), q.optLong("at"), q.optString("state") == "sent", q.optLong("sentAt")) },
-                    it.optString("wait"), it.optLong("waitUntil"))
+                    it.optString("wait"), it.optLong("waitUntil"), it.optString("model"), ctxOf(it.optJSONObject("ctx")))
+            }
+            val newAgents = objects(s, "agents").map { AgentLink(it.optString("kind"), it.optBoolean("linked", false)) }.filter { it.kind.isNotEmpty() }
+            val newQuota = s.optJSONObject("quota")?.let { q ->
+                val a = usageOf(q.optJSONObject("five_hour"))
+                val b = usageOf(q.optJSONObject("seven_day"))
+                if (a == null && b == null) null else Quota(a, b)
             }
             val newDone = objects(s, "finished").map {
                 AgentDone(it.optInt("id"), it.optString("agent"), it.optString("project"), it.optString("summary"), it.optInt("secs"),
@@ -448,7 +539,7 @@ class Pc(private val context: Context, private val vault: Vault, private val pre
             val rOn = s.optBoolean("replyOn", false)
             main.post {
                 if (gen == epoch) {
-                    asks = newAsks; runs = newRuns; done = newDone; queueOn = qOn; this.pv = pv; chatOn = cOn; replyOn = rOn
+                    asks = newAsks; runs = newRuns; done = newDone; agents = newAgents; quota = newQuota; queueOn = qOn; this.pv = pv; chatOn = cOn; replyOn = rOn
                     changed()
                     fresh(newDone)
                 }
@@ -515,7 +606,7 @@ class Pc(private val context: Context, private val vault: Vault, private val pre
         send(JSONObject().put("queue_cancel", item))
         runs = runs.map { r ->
             if (r.queue.none { it.id == item }) r
-            else AgentRun(r.handle, r.agent, r.project, r.state, r.activity, r.similar, r.commands, r.queue.filterNot { it.id == item }, r.wait, r.waitUntil)
+            else AgentRun(r.handle, r.agent, r.project, r.state, r.activity, r.similar, r.commands, r.queue.filterNot { it.id == item }, r.wait, r.waitUntil, r.model, r.ctx)
         }
         changed()
     }

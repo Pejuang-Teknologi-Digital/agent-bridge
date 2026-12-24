@@ -39,6 +39,39 @@ class Prefs(context: Context) {
         get() = bool("setup.done", false)
         set(v) = set("setup.done", v)
 
+    fun float(key: String, def: Float) = read(def) { sp.getFloat(key, def) }
+    fun set(key: String, v: Float) = sp.edit().putFloat(key, v).apply()
+    fun long(key: String, def: Long) = read(def) { sp.getLong(key, def) }
+    fun set(key: String, v: Long) = sp.edit().putLong(key, v).apply()
+
+    // Eyes beside the camera while the notch is idle
+    var eyes: Boolean
+        get() = bool("notch.eyes", true)
+        set(v) = set("notch.eyes", v)
+
+    // Notch hidden until this time (ms); prompts still show
+    var hideUntil: Long
+        get() = long("notch.hide", 0L)
+        set(v) = set("notch.hide", v)
+
+    val hidden get() = hideUntil > System.currentTimeMillis()
+
+    // Notch moved off the camera, dp; portrait and landscape apart
+    fun notchAt(landscape: Boolean): Pair<Float, Float> {
+        val s = if (landscape) ".l" else ""
+        return float("notch.x$s", 0f) to float("notch.y$s", 0f)
+    }
+
+    fun notchAt(landscape: Boolean, x: Float, y: Float) {
+        val s = if (landscape) ".l" else ""
+        sp.edit().putFloat("notch.x$s", x).putFloat("notch.y$s", y).apply()
+    }
+
+    val notchMoved get() = listOf("notch.x", "notch.y", "notch.x.l", "notch.y.l").any { float(it, 0f) != 0f }
+
+    // Back onto the camera
+    fun notchHome() = sp.edit().remove("notch.x").remove("notch.y").remove("notch.x.l").remove("notch.y.l").apply()
+
     // No flourishes when the system turned animations off
     val calm get() = !android.animation.ValueAnimator.areAnimatorsEnabled()
 }

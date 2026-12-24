@@ -14,8 +14,8 @@ import (
 
 const (
 	// Phone protocol: 2 = kind, questions, plan, answers; 3 = finished, reply, similar; 4 = command queue;
-	// 5 = sessions[].wait/waitUntil, queue[].state/sentAt, decide {chat}
-	Protocol = 5
+	// 5 = sessions[].wait/waitUntil, queue[].state/sentAt, decide {chat}; 6 = sessions[].model/ctx/cost, quota, agents
+	Protocol = 6
 	// Plan text sent to the phone
 	PlanPhoneMax = 6 * 1024
 	// Free text answer, feedback

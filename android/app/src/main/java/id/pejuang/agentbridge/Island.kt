@@ -27,9 +27,11 @@ import android.view.VelocityTracker
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
+import id.pejuang.agentbridge.notch.AgentPanel
 import id.pejuang.agentbridge.notch.AskScene
 import id.pejuang.agentbridge.notch.Beat
 import id.pejuang.agentbridge.notch.Contour
+import id.pejuang.agentbridge.notch.Controls
 import id.pejuang.agentbridge.notch.DoneScene
 import id.pejuang.agentbridge.notch.Host
 import id.pejuang.agentbridge.notch.Input
@@ -54,7 +56,7 @@ import kotlin.math.min
 // Hidden on the lock screen, where the notification takes over. Throws when Android refuses the window.
 class Island(service: Context, private val pc: Pc) : Host {
     private enum class Kind { Hidden, Compact, Panel }
-    private enum class Drag { None, Open, Close, Spent }
+    private enum class Drag { None, Open, Close, Move, Spent }
     private enum class Hide { None, Fullscreen, Locked }
 
     // One shape the island can rest in
@@ -74,13 +76,28 @@ class Island(service: Context, private val pc: Pc) : Host {
     private val main = Handler(Looper.getMainLooper())
     private val displays = ctx.getSystemService(DisplayManager::class.java)
     private val display: Display = defaultDisplay()
+    private val prefs = Prefs(service)
     private val view = Notch(ctx)
-    private val scr = Screen(view, display) { ui }
+    private val scr = Screen(view, display, { ui }, { land -> prefs.notchAt(land) }, { prefs.eyes })
+
+    // What the panel's Control page changes
+    private val controls = object : Controls {
+        override val eyes: Boolean get() = prefs.eyes
+        override val moved: Boolean get() = scr.off || prefs.notchMoved
+        override fun eyes(on: Boolean) { prefs.eyes = on; lookChanged() }
+        override fun hideHour() {
+            prefs.hideUntil = System.currentTimeMillis() + HOUR_MS
+            opened = null
+            lookChanged()
+        }
+        override fun home() { goHome() }
+    }
 
     // Scenes
     private val ask = AskScene(this, pc)
     private val doneScene = DoneScene(this, pc, main)
     private val work = WorkScene(this, pc)
+    private val panel = AgentPanel(this, pc, controls)
     private val write = WriteScene(this) { a -> input?.reveal(a, now.bottom) }
     private val scenes = listOf<Scene>(ask, doneScene, work)
 
@@ -114,8 +131,11 @@ class Island(service: Context, private val pc: Pc) : Host {
     private val contentA = Spring(0f, 0.004f, 520f, 46f)
     private val bodyA = Spring(1f, 0.004f, 700f, 53f)
     private val press = Spring(1f, 0.001f, 900f, 48f)
+    // Eyes: lid open 1, glance -1..1
+    private val lid = Spring(1f, 0.01f, 900f, 50f)
+    private val gaze = Spring(0f, 0.01f, 260f, 26f)
     private val shaped = arrayOf(l, t, r, b, rad, neck, split, radB)
-    private val extras = arrayOf(contentA, press)
+    private val extras = arrayOf(contentA, press, lid, gaze)
     private val shapeKey = FloatArray(shaped.size) { Float.NaN }
     private val goal = Aim()
     private val from = Aim()
@@ -135,7 +155,15 @@ class Island(service: Context, private val pc: Pc) : Host {
             field = v
             // No field without its body
             if (was === write && v !== write) input?.leave()
+            // The panel closes by itself when left alone
+            if (v === panel) armClose() else main.removeCallbacks(closePanel)
         }
+    private val closePanel = Runnable { if (opened === panel && !pressed) { opened = null; refresh() } }
+
+    private fun armClose() {
+        main.removeCallbacks(closePanel)
+        main.postDelayed(closePanel, CLOSE_MS)
+    }
     // Scene the text field types for
     private var writeFor: Scene? = null
     private var shownKey = ""
@@ -181,7 +209,7 @@ class Island(service: Context, private val pc: Pc) : Host {
         wm.addView(view, lp)
         attached = true
         try { displays.registerDisplayListener(turnWatch, main) } catch (_: Exception) { }
-        refresh()
+        lookChanged()
     }
 
     fun detach() {
@@ -211,6 +239,39 @@ class Island(service: Context, private val pc: Pc) : Host {
 
     override fun haptic() { if (!locked) view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK) }
 
+    // The agent panel, from the idle or working pill
+    override fun expand() {
+        if (opened === panel) return
+        panel.reset()
+        opened = panel
+        refresh()
+    }
+
+    override fun collapse() {
+        if (opened === panel || (opened === write && writeFor === panel)) { opened = null; writeFor = null }
+        refresh()
+    }
+
+    // Eyes, hiding or the position changed (here or in the app's settings)
+    fun lookChanged() {
+        if (!attached) return
+        main.removeCallbacks(unhide)
+        val left = prefs.hideUntil - System.currentTimeMillis()
+        if (left > 0) main.postDelayed(unhide, left + 500)
+        scr.measure()
+        refresh()
+    }
+
+    private val unhide = Runnable { refresh() }
+
+    // Back onto the camera
+    private fun goHome() {
+        prefs.notchHome()
+        scr.nudge(0f, 0f)
+        buzz(false)
+        refresh()
+    }
+
     // The panel turns into the field's body
     override fun input(hint: String, initial: String, done: (String?) -> Unit) {
         val card = input ?: Input(ctx, ui) { write.tall = it.toFloat(); refresh() }.also { input = it }
@@ -221,7 +282,8 @@ class Island(service: Context, private val pc: Pc) : Host {
         refresh()
         card.alpha = if (shownScene === write) contentA.value.coerceIn(0f, 1f) else 0f
         card.show(fieldX(), fieldY()) { text ->
-            if (opened === write) opened = null
+            // Typed for the panel: back to it
+            if (opened === write) opened = writeFor.takeIf { it === panel }
             writeFor = null
             refresh()
             done(text)
@@ -318,17 +380,25 @@ class Island(service: Context, private val pc: Pc) : Host {
             fullscreen -> Hide.Fullscreen
             else -> Hide.None
         }
-        // Laptop out of reach: the capsule slips into the lens
-        idle = if (quiet != Hide.None || !pc.online) "hide" else "pill"
-        if (opened === write && (dark || quiet == Hide.Locked || writeFor?.live() != true)) opened = null
+        // Hidden for an hour: only prompts come through. Out of reach the eyes just sleep.
+        hour = prefs.hidden
+        idle = if (quiet != Hide.None || hour) "hide" else "pill"
+        if (opened === write && (dark || quiet == Hide.Locked || writeFor?.let { it === panel || it.live() } != true)) opened = null
+        // Prompts and finished turns come first; the panel steps aside
+        if ((opened === panel || (opened === write && writeFor === panel)) && (dark || quiet != Hide.None || hour || (ask.live() && ask.card()) || doneScene.live())) {
+            if (opened === write) writeFor = null
+            opened = null
+        }
         pick(opened, null)
         kind = picked
         primary = first
         under = below()
     }
 
+    private var hour = false
+
     private fun passes(priority: Int) = when (quiet) {
-        Hide.None -> true
+        Hide.None -> !hour || priority >= URGENT_HOUR
         Hide.Locked -> false
         Hide.Fullscreen -> priority >= URGENT
     }
@@ -449,6 +519,7 @@ class Island(service: Context, private val pc: Pc) : Host {
 
     private fun renew() {
         choose()
+        armAsk()
         aim(kind, primary, goal)
         if (kind == Kind.Panel) layout.set(goal.box)
 
@@ -528,7 +599,8 @@ class Island(service: Context, private val pc: Pc) : Host {
         val x = (rect.left - grow).toInt() - 2
         // Strip above the pill takes taps
         val y = if (touch && rect.top < ui.dp(16f)) 0 else max(0, (rect.top - grow).toInt() - 2)
-        window(x, y, max(1, (rect.right + grow).toInt() + 2 - x), max(1, (rect.bottom + grow).toInt() + 2 - y), touch)
+        // Never below the shape: the app under it keeps its top bar
+        window(x, y, max(1, (rect.right + grow).toInt() + 2 - x), max(1, rect.bottom.toInt() + 1 - y), touch)
     }
 
     // Android 12: untouchable overlays still block touches
@@ -595,6 +667,7 @@ class Island(service: Context, private val pc: Pc) : Host {
     }
 
     private fun settle() {
+        armBlink()
         if (kind == Kind.Hidden) when {
             quiet == Hide.Locked || dark -> park()
             idle == "pill" -> place(scr.rest, hotspot())
@@ -622,7 +695,7 @@ class Island(service: Context, private val pc: Pc) : Host {
             body.alpha = (255 * alpha).toInt()
             canvas.drawPath(shape, body)
             // Visible edge where no camera hides it
-            if (!scr.lens) {
+            if (!scr.lens || scr.off) {
                 rim.strokeWidth = ui.dp(1f)
                 rim.color = ui.line
                 rim.alpha = (Color.alpha(ui.line) * alpha).toInt()
@@ -631,7 +704,9 @@ class Island(service: Context, private val pc: Pc) : Host {
         }
         val whole = canvas.save()
         trim(canvas)
-        if (kind == Kind.Hidden && idle == "pill" && drag == Drag.None) drawOnline(canvas, alpha)
+        if (kind == Kind.Hidden && idle == "pill" && (drag == Drag.None || drag == Drag.Move)) {
+            if (prefs.eyes) drawEyes(canvas, alpha) else drawOnline(canvas, alpha)
+        }
         layer(canvas, shownScene, shownKind, if (pulling) a * leaving() else a)
         if (pulling) layer(canvas, dragged, draggedKind, entering())
         canvas.restoreToCount(whole)
@@ -645,6 +720,59 @@ class Island(service: Context, private val pc: Pc) : Host {
         val hole = scr.hole
         val off = hole.width() / 2 + (rest.width() / 2 - hole.width() / 2) * 0.55f
         ui.dot(c, hole.centerX() + off, rest.centerY(), ui.dp(2.5f), ONLINE, a)
+    }
+
+    // Eyes beside the camera (as in Tepi); sleepy and dim while the laptop is away
+    private fun drawEyes(c: Canvas, a: Float) {
+        if (a < 0.01f) return
+        val rest = scr.rest
+        val hole = scr.hole
+        val away = !pc.online
+        val open = if (away) min(lid.value, SLEEPY) else lid.value
+        val h = rest.height() * 0.42f * open.coerceIn(0.1f, 1f)
+        val w = rest.height() * 0.22f
+        val y = rest.centerY()
+        val off = hole.width() / 2 + (rest.width() / 2 - hole.width() / 2) * 0.55f
+        val look = gaze.value * w * 0.7f
+        val tone = if (away) ui.faint else ui.ink
+        for (i in -1..1 step 2) {
+            val x = hole.centerX() + i * off + look
+            eye.set(x - w / 2, y - h / 2, x + w / 2, y + h / 2)
+            ui.fill(c, eye, w / 2, tone, a)
+        }
+    }
+    private val eye = RectF()
+
+    // Blink now and then while idle, sometimes a glance aside
+    private var blinkArmed = false
+    private val wake = Runnable { lid.to(1f, BLINK); kick() }
+    private val glanceBack = Runnable { gaze.to(0f, GAZE); kick() }
+    private val blink = Runnable {
+        blinkArmed = false
+        if (winking()) {
+            val roll = Math.random()
+            if (roll < 0.3) {
+                gaze.to(if (Math.random() < 0.5) -1f else 1f, GAZE)
+                main.removeCallbacks(glanceBack)
+                main.postDelayed(glanceBack, 900L + (Math.random() * 700).toLong())
+            } else {
+                lid.to(0.12f, BLINK)
+                main.postDelayed(wake, 110)
+                // Now and then twice
+                if (roll > 0.85) main.postDelayed({ if (winking()) { lid.to(0.12f, BLINK); main.postDelayed(wake, 110); kick() } }, 320)
+            }
+            kick()
+        }
+        armBlink()
+    }
+
+    private fun winking() = attached && !dark && kind == Kind.Hidden && idle == "pill" && prefs.eyes && !minimal && !still() && quiet == Hide.None
+
+    private fun armBlink() {
+        if (!winking()) { main.removeCallbacks(blink); blinkArmed = false; return }
+        if (blinkArmed) return
+        blinkArmed = true
+        main.postDelayed(blink, 3500L + (Math.random() * 3500).toLong())
     }
 
     // Rounded boxes clip without a mask
@@ -751,22 +879,49 @@ class Island(service: Context, private val pc: Pc) : Host {
         speed = null
     }
 
-    // Long press on a card makes it small
+    // Long press: a card makes it small; the pill can then be moved
+    private var movable = false
     private val longPress = Runnable {
         if (pressed && !acted && drag == Drag.None) {
             acted = true
             if (!locked) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-            if (kind == Kind.Panel) { shut(); refresh() }
+            if (kind == Kind.Panel) { shut(); refresh() } else movable = true
         }
     }
 
     private fun inside(x: Float, y: Float): Boolean {
         if (kind == Kind.Hidden) {
             box.set(scr.rest)
-            box.inset(-ui.s8, -ui.s8)
+            box.inset(-ui.s8, 0f)
             return hotspot() && x >= box.left && x <= box.right && y <= box.bottom
         }
         return x >= now.left && x <= now.right && y <= now.bottom
+    }
+
+    // A tap anywhere else: the panel closes, a card becomes its small pill
+    private fun outside() {
+        if (pressed || drag != Drag.None || opened === write || kind != Kind.Panel) return
+        when {
+            opened === panel -> opened = null
+            opened != null -> return
+            primary === ask || primary === doneScene -> primary?.dismiss()
+            else -> return
+        }
+        refresh()
+    }
+
+    // A prompt card left alone turns into its pill
+    private var askKey = ""
+    private val shrinkAsk = Runnable {
+        if (!pressed && opened == null && kind == Kind.Panel && primary === ask) { ask.dismiss(); refresh() }
+    }
+
+    private fun armAsk() {
+        val k = if (kind == Kind.Panel && opened == null && primary === ask) ask.describe() else ""
+        if (k == askKey) return
+        askKey = k
+        main.removeCallbacks(shrinkAsk)
+        if (k.isNotEmpty()) main.postDelayed(shrinkAsk, ASK_MS)
     }
 
     // Screen positions: the window itself moves
@@ -779,18 +934,22 @@ class Island(service: Context, private val pc: Pc) : Host {
 
     private fun touch(e: MotionEvent): Boolean {
         when (e.actionMasked) {
-            MotionEvent.ACTION_OUTSIDE -> return false
+            MotionEvent.ACTION_OUTSIDE -> { outside(); return false }
             MotionEvent.ACTION_DOWN -> {
-                if (!inside(e.rawX, e.rawY)) return false
+                if (!inside(e.rawX, e.rawY)) { outside(); return false }
                 downX = e.rawX
                 downY = e.rawY
                 pressed = true
                 acted = false
+                movable = false
                 speed?.recycle()
                 speed = VelocityTracker.obtain()
                 track(e)
                 main.postDelayed(longPress, 500)
                 primary?.touched()
+                // Still in use: timers start again
+                if (opened === panel) armClose()
+                if (askKey.isNotEmpty()) { main.removeCallbacks(shrinkAsk); main.postDelayed(shrinkAsk, ASK_MS) }
                 if (!minimal) { press.to(PRESSED, PRESS); kick() }
             }
             MotionEvent.ACTION_MOVE -> if (pressed) { track(e); move(e.rawX, e.rawY) }
@@ -804,20 +963,24 @@ class Island(service: Context, private val pc: Pc) : Host {
         val dx = x - downX
         val dy = y - downY
         if (drag == Drag.None) {
-            if (acted || hypot(dx, dy) < ui.s8) return
+            if (hypot(dx, dy) < ui.s8 || (acted && !movable)) return
             main.removeCallbacks(longPress)
             release()
             drag = when {
+                // The idle pill follows the finger; a working pill after a long press
+                kind == Kind.Hidden || (movable && kind == Kind.Compact) -> startMove()
                 abs(dy) > abs(dx) -> if (dy > 0) startOpen() else startClose()
                 else -> Drag.Spent
             }
             // Start from here, without a jump
             if (drag == Drag.Open || drag == Drag.Close) downY = y
+            if (drag == Drag.Move) { downX = x; downY = y }
             return
         }
         when (drag) {
             Drag.Open -> follow(dy)
             Drag.Close -> follow(-dy)
+            Drag.Move -> moveTo(dx, dy)
             else -> Unit
         }
     }
@@ -836,6 +999,7 @@ class Island(service: Context, private val pc: Pc) : Host {
         when (drag) {
             Drag.Open -> drop(done && (pull > OPEN_AT || vy > ui.dp(FLING_DP)) && vy > -ui.dp(FLING_DP), vy)
             Drag.Close -> drop(done && (pull > OPEN_AT || -vy > ui.dp(FLING_DP)) && -vy > -ui.dp(FLING_DP), -vy)
+            Drag.Move -> endMove()
             Drag.Spent -> { drag = Drag.None; refresh() }
             Drag.None -> if (done && !acted) tap(e.rawX, e.rawY)
         }
@@ -847,10 +1011,51 @@ class Island(service: Context, private val pc: Pc) : Host {
         kick()
     }
 
-    // Pulling down opens a small prompt into its card
+    // Moving the notch: offsets from the camera, kept in the status band
+    private var moveX = 0f
+    private var moveY = 0f
+    private var nearHome = true
+
+    private fun startMove(): Drag {
+        moveX = scr.shiftX
+        moveY = scr.shiftY
+        nearHome = hypot(moveX, moveY) < ui.dp(SNAP_DP)
+        lateTune = null
+        haptic()
+        return Drag.Move
+    }
+
+    private fun moveTo(dx: Float, dy: Float) {
+        scr.nudge(moveX + dx, moveY + dy)
+        val near = hypot(scr.shiftX, scr.shiftY) < ui.dp(SNAP_DP)
+        // A tick where letting go puts it back on the camera
+        if (near != nearHome) { nearHome = near; if (near) buzz(false) }
+        aim(kind, primary, goal)
+        snap(goal)
+        box.set(goal.box)
+        place(box, true)
+        view.invalidate()
+    }
+
+    private fun endMove() {
+        drag = Drag.None
+        if (hypot(scr.shiftX, scr.shiftY) < ui.dp(SNAP_DP)) scr.nudge(0f, 0f)
+        val d = ui.dp(1f)
+        prefs.notchAt(scr.landscape, scr.shiftX / d, scr.shiftY / d)
+        refresh()
+    }
+
+    // Pulling down opens a small prompt into its card, or the working pill into the agent panel
     private fun startOpen(): Drag {
-        val s = primary?.takeIf { kind == Kind.Compact && it.grows() } ?: return Drag.Spent
-        if (minimal || still()) { buzz(true); s.grow(); refresh(); return Drag.Spent }
+        val p = primary
+        val s = when {
+            kind != Kind.Compact || p == null -> null
+            p.grows() -> p
+            p === work -> panel
+            else -> null
+        } ?: return Drag.Spent
+        if (minimal || still()) { buzz(true); if (s === panel) expand() else s.grow(); refresh(); return Drag.Spent }
+        if (s === panel) panel.reset()
         dragged = s
         draggedKind = Kind.Panel
         aim(Kind.Panel, s, to)
@@ -926,7 +1131,7 @@ class Island(service: Context, private val pc: Pc) : Host {
         val rate = ((1f - pull) / ui.dp(PULL_DP) * v).coerceIn(-14f, 14f)
         val back = if (go) rate else min(rate, 0f)
         if (go) {
-            if (was == Drag.Open) dragged?.grow()
+            if (was == Drag.Open) { if (dragged === panel) opened = panel else dragged?.grow() }
             else { buzz(false); shut() }
             adopt = into > 0f
             contentA.snap(if (adopt) into else left)
@@ -941,9 +1146,20 @@ class Island(service: Context, private val pc: Pc) : Host {
         kick()
     }
 
+    // Tap on the idle pill opens the panel; moved off the camera, a double tap brings it back
+    private var lastTap = 0L
+    private val single = Runnable { if (kind == Kind.Hidden && hotspot()) { haptic(); expand() } }
+
     private fun tap(x: Float, y: Float) {
         when (kind) {
-            Kind.Hidden -> open(Intent(ctx, MainActivity::class.java))
+            Kind.Hidden -> {
+                if (!scr.off) { haptic(); expand(); return }
+                val at = SystemClock.uptimeMillis()
+                main.removeCallbacks(single)
+                if (at - lastTap < DOUBLE_MS) { lastTap = 0L; goHome(); return }
+                lastTap = at
+                main.postDelayed(single, DOUBLE_MS)
+            }
             Kind.Compact -> {
                 val s = primary
                 if (s != null && !s.tapCompact() && s.grows()) { haptic(); s.grow() }
@@ -1012,6 +1228,19 @@ class Island(service: Context, private val pc: Pc) : Host {
         private const val PRESSED = 0.965f
         // Prompts pass through fullscreen apps
         private const val URGENT = 95
+        // Hidden for an hour: prompts and finished turns still come
+        private const val URGENT_HOUR = 80
+        private const val HOUR_MS = 60L * 60 * 1000
+        // Panel left alone closes; a prompt card becomes its pill
+        private const val CLOSE_MS = 30_000L
+        private const val ASK_MS = 60_000L
+        // Let go this near the camera and it snaps back
+        private const val SNAP_DP = 28f
+        private const val DOUBLE_MS = 280L
+        // Lids while the laptop is away
+        private const val SLEEPY = 0.3f
+        private val BLINK = Tune(2200f, 90f)
+        private val GAZE = Tune(260f, 26f)
         private val ONLINE = Color.rgb(52, 199, 89)
         private val OPEN_WIDE = Tune(340f, 29f)
         private val OPEN_TALL = Tune(300f, 29f)

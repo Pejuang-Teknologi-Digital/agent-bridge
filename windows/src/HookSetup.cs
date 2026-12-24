@@ -73,9 +73,30 @@ namespace AgentBridge
             foreach (var dir in profiles)
             {
                 var root = Load(Path.Combine(dir, "settings.json"));
-                if (root == null || !HasCurrent(root, port, token)) return false;
+                // Protocol 6: the statusLine (model, context, plan usage) belongs to the link
+                if (root == null || !HasCurrent(root, port, token) || !StatusSetup.Installed(root)) return false;
             }
             return true;
+        }
+
+        // Tepi's hooks or status line in some profile: both apps would answer the same prompts
+        public static bool TepiPresent()
+        {
+            if (StatusSetup.StoredTepi()) return true;
+            foreach (var dir in Profiles())
+            {
+                var root = Load(Path.Combine(dir, "settings.json"));
+                if (root == null) continue;
+                if (StatusSetup.IsTepi(Get(root, "statusLine"))) return true;
+                foreach (var kv in Hooks(root, false))
+                    foreach (var gr in AsList(kv.Value))
+                        foreach (var h in AsList(Get(gr, "hooks")))
+                        {
+                            var hs = Json.Obj(h, "headers");
+                            if ((hs != null && hs.ContainsKey("X-Tepi-Token")) || Json.Str(h, "command").Contains("X-Tepi-Token")) return true;
+                        }
+            }
+            return false;
         }
 
         // Some profile has our hooks (maybe for another port)
@@ -109,12 +130,16 @@ namespace AgentBridge
         public static string Install(int port, string token)
         {
             int done = 0;
+            string bad = StatusSetup.Check();
+            if (bad != null) return bad;
             foreach (var dir in Profiles())
             {
                 string file = Path.Combine(dir, "settings.json");
                 var root = File.Exists(file) ? Load(file) : new Dictionary<string, object>();
                 if (root == null) return Lang.T("settings.json di ") + Path.GetFileName(dir) + Lang.T(" tidak terbaca");
                 Backup(file);
+                // The status line there before is kept and chained (statusline.json)
+                StatusSetup.Put(dir, root);
                 var hooks = Hooks(root, true);
                 foreach (var ev in Events)
                 {
@@ -136,7 +161,7 @@ namespace AgentBridge
                 var root = Load(file);
                 if (root == null) continue;
                 var hooks = Hooks(root, false);
-                bool changed = false;
+                bool changed = StatusSetup.Take(dir, root);
                 foreach (var ev in Events)
                 {
                     if (!hooks.ContainsKey(ev)) continue;

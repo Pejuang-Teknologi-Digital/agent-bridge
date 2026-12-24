@@ -197,4 +197,32 @@
     <string name="chat_old">Update agent-bridge on the laptop to see the conversation here.</string>
     <string name="chat_more">Older messages are on the PC.</string>
     <string name="chat_claude_only">Only Claude Code sessions show their conversation and take commands.</string>
+
+    <!-- Notch panel -->
+    <string name="notch_panel">Agent panel</string>
+    <string name="notch_tab_agents">Agents</string>
+    <string name="notch_tab_queue">Queue</string>
+    <string name="notch_tab_control">Control</string>
+    <string name="notch_offline">Laptop out of reach</string>
+    <string name="notch_no_sessions">No agent sessions</string>
+    <string name="notch_token_hint">Reconnect the agents on the laptop to see tokens</string>
+    <string name="notch_quota_5h">5 h %1$d%%</string>
+    <string name="notch_quota_7d">7 d %1$d%%</string>
+    <string name="notch_resets">resets %1$s</string>
+    <string name="notch_queue_empty">No queued commands</string>
+    <string name="notch_queue_tip">Tap a session under Agents to send a command</string>
+    <string name="notch_eyes">Eyes on the notch</string>
+    <string name="notch_hide_hour">Hide for 1 hour</string>
+    <string name="notch_home">Back to the camera</string>
+    <string name="notch_open_app">Open Agent Bridge</string>
+    <string name="notch_send">Send command</string>
+    <string name="notch_open_chat">Open chat</string>
+    <string name="notch_loading">Loading…</string>
+    <string name="adv_eyes">Eyes on the notch</string>
+    <string name="adv_eyes_sub">Blinks and glances around while idle</string>
+    <string name="adv_notch_home">Notch moved</string>
+    <string name="adv_notch_home_sub">Drag the idle notch, or double-tap it to put it back</string>
+    <string name="adv_notch_home_go">Back to the camera</string>
+    <string name="adv_notch_hidden">Notch hidden until %1$s</string>
+    <string name="adv_notch_show">Show</string>
 </resources>

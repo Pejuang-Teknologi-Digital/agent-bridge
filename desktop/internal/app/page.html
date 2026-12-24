@@ -105,6 +105,10 @@
   .row.wide .ctl { flex:0 1 300px; min-width:200px; }
   .row.wide .ctl .field { flex:1; min-width:0; }
   .dis .t, .dis .d { color:var(--faint); }
+  /* Context window bar (protocol 6 usage) */
+  .bar { display:inline-block; width:44px; height:4px; border-radius:2px; background:var(--line); vertical-align:middle; margin-right:6px; overflow:hidden; }
+  .bar > i { display:block; height:100%; border-radius:2px; background:var(--text); }
+  .bar.hi > i { background:var(--neg); }
 
   /* Pill buttons (KitButton): plain on Line, primary in text ink */
   .btn { height:30px; padding:0 16px; border:0; border-radius:15px; background:var(--line); color:var(--text); font-size:12.5px; white-space:nowrap; cursor:default; transition:background-color .12s, transform .08s; }
@@ -341,6 +345,12 @@
       <div class="msg" id="agentMsg"></div>
       <div class="gap"></div>
 
+      <div id="usageBox" class="hide">
+        <div class="cap" data-t="Pemakaian Claude Code">Pemakaian Claude Code</div>
+        <div class="group" id="usage"></div>
+        <div class="gap"></div>
+      </div>
+
       <div id="wslBox" class="hide">
         <div class="cap" data-t="Agen di WSL">Agen di WSL</div>
         <div class="group">
@@ -464,6 +474,9 @@ const EN = {
   'Terpasang: {0}': 'Paired: {0}',
   'Buka sesi agen baru. Permintaan izin dan pertanyaan muncul di HP. Aplikasi ini jalan sendiri di {0} dan menyala lagi setelah komputer dinyalakan ulang.': 'Open a new agent session. Permission requests and questions show up on the phone. This app runs by itself in the {0} and starts again after a restart.',
   'menu bar': 'menu bar', 'area notifikasi (tray)': 'notification area (tray)',
+  'Pemakaian Claude Code': 'Claude Code usage', 'Kuota paket': 'Plan quota', '5 jam': '5 hours', '7 hari': '7 days', 'reset {0}': 'resets {0}',
+  'Belum ada angka dari status line': 'No numbers from the status line yet', 'konteks {0}': 'context {0}', 'diam': 'idle', 'bekerja': 'working', 'menunggu izin': 'waiting for permission', 'selesai': 'done', 'siap': 'ready',
+  'Tepi juga memasang hook di Claude Code ini: izin bisa muncul dua kali. Pakai salah satu saja.': 'Tepi also hooks this Claude Code: permissions may show up twice. Use only one of them.',
   'tidak ditemukan di komputer ini': 'not found on this computer', 'Terhubung · {0}': 'Connected · {0}', 'Dilepas · {0}': 'Removed · {0}', 'Hubungkan': 'Connect', 'Lepas': 'Remove',
   'Terhubung: {0}. Berlaku di sesi agen baru. ': 'Connected: {0}. Applies to new agent sessions. ',
   'Tersimpan. Pasangkan ulang HP supaya alamat Wi-Fi ikut di QR.': 'Saved. Pair the phone again so the Wi-Fi address is in the QR.',
@@ -625,11 +638,37 @@ function paint(d) {
     $('agents').innerHTML = s.agents.map((a) =>
       '<div class="row' + (a.Present || a.Linked ? '' : ' dis') + '"><span class="tile' + (a.Linked ? ' ok' : '') + '">' + ICON(a.Linked ? 'i-check' : 'i-agent') + '</span>' +
       '<div class="txt"><div class="t">' + esc(a.Label) + '</div><div class="d">' +
-      (a.Linked ? dot('on') + esc(F('Terhubung · {0}', a.Note)) : a.Present ? esc(a.Note) : esc(T('tidak ditemukan di komputer ini'))) + '</div></div>' +
+      (a.Linked ? dot('on') + esc(F('Terhubung · {0}', T(a.Note))) : a.Present ? esc(T(a.Note)) : esc(T('tidak ditemukan di komputer ini'))) + '</div></div>' +
       '<div class="ctl"><button class="btn' + (!a.Linked && a.Present ? ' pri' : '') + '" data-id="' + esc(a.ID) + '" data-on="' + (!a.Linked) + '">' + esc(T(a.Linked ? 'Lepas' : 'Hubungkan')) + '</button></div></div>').join('');
     if (had) { const b = $('agents').querySelector('[data-id="' + CSS.escape(had) + '"]'); if (b) b.focus(); }
   }
   $('wslBox').classList.toggle('hide', d.os !== 'windows');
+
+  // Usage from the Claude Code status line: plan quota, live sessions with model and context
+  const live = s.live || [], quota = s.quota;
+  $('usageBox').classList.toggle('hide', !quota && !live.length);
+  const pctBar = (p) => '<span class="bar' + (p >= 80 ? ' hi' : '') + '"><i style="width:' + Math.max(0, Math.min(100, p | 0)) + '%"></i></span>';
+  const reset = (ms) => {
+    if (!ms) return '';
+    const t = new Date(ms), now = new Date();
+    const hm = t.toLocaleTimeString(lang === 'en' ? 'en-GB' : 'id-ID', { hour: '2-digit', minute: '2-digit' });
+    return F('reset {0}', t.toDateString() === now.toDateString() ? hm : t.toLocaleDateString(lang === 'en' ? 'en-GB' : 'id-ID', { weekday: 'short' }) + ' ' + hm);
+  };
+  const rows = [];
+  if (quota) {
+    const parts = [['5 jam', quota.five_hour], ['7 hari', quota.seven_day]].filter((x) => x[1]).map((x) =>
+      pctBar(x[1].pct) + esc(T(x[0]) + ' ' + x[1].pct + '%') + (x[1].resetsAt ? ' · ' + esc(reset(x[1].resetsAt)) : ''));
+    rows.push('<div class="row"><span class="tile">' + ICON('i-pulse') + '</span><div class="txt"><div class="t">' + esc(T('Kuota paket')) + '</div><div class="d">' + parts.join(' &nbsp; ') + '</div></div></div>');
+  }
+  for (const l of live) {
+    const kind = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini' }[l.agent] || l.agent;
+    const head = [kind, l.model].filter(Boolean).join(' · ');
+    const ctx = l.ctxPct >= 0 ? pctBar(l.ctxPct) + esc(F('konteks {0}', l.ctxPct + '%') + (l.ctxUsed >= 0 && l.ctxSize > 0 ? ' (' + Math.round(l.ctxUsed / 1000) + 'k / ' + Math.round(l.ctxSize / 1000) + 'k)' : '')) : '';
+    rows.push('<div class="row"><span class="tile">' + ICON('i-agent') + '</span><div class="txt"><div class="t">' + esc(l.project || '—') + '</div><div class="d">' +
+      esc(head) + (ctx ? ' · ' + ctx : '') + '</div></div><div class="ctl"><span class="d">' + esc(T({ working: 'bekerja', waiting: 'menunggu izin', done: 'selesai', ready: 'siap', idle: 'diam' }[l.state] || l.state)) + '</span></div></div>');
+  }
+  const uk = rows.join('');
+  if ($('usage').innerHTML !== uk) $('usage').innerHTML = uk;
 
   // Notifications
   $('finSub').textContent = T(s.replyOn ? 'Kartu selesai muncul di HP; balas langsung dari kartunya' : 'Kartu selesai muncul di HP');

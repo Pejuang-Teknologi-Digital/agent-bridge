@@ -107,6 +107,15 @@ namespace AgentBridge
             { "{0} antre", "{0} queued" }, { "bekerja · ", "working · " }, { "menunggu izin", "waiting for permission" }, { "selesai · ", "done · " },
             { "siap", "ready" }, { "ditutup · ", "closed · " }, { "Agen yang ditemukan di PC ini", "Agents found on this PC" },
             { "Tampilkan island", "Show island" }, { "Sembunyikan island", "Hide island" },
+            // Protocol 6: status line, idle eyes, island position
+            { "Pindahkan AgentBridge.exe ke folder tanpa $ atau `", "Move AgentBridge.exe to a folder without $ or `" },
+            { "Tepi juga memasang hook di Claude Code ini: izin bisa muncul dua kali. Pakai salah satu saja.", "Tepi also hooks this Claude Code: requests may show twice. Use only one of them." },
+            { "konteks {0}%", "context {0}%" }, { "5 jam", "5 h" }, { "7 hari", "7 days" }, { "reset ", "resets " },
+            { "Kuota paket Claude", "Claude plan usage" }, { "Sesi berjalan", "Live sessions" },
+            { "Mata saat diam", "Eyes when idle" }, { "Berkedip dan melirik; jam kalau dimatikan", "They blink and glance; the clock when off" },
+            { "Mata mengikuti kursor", "Eyes follow the pointer" }, { "Posisi island", "Island position" },
+            { "Seret island ke kiri atau kanan, juga ke layar lain", "Drag the island left or right, or to another screen" },
+            { "Kembalikan ke tengah", "Back to the middle" },
         };
     }
 }

@@ -13,6 +13,7 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
 import kotlin.math.max
+import kotlin.math.min
 
 private const val NO_MOVE = 0x40
 
@@ -27,7 +28,9 @@ fun WindowManager.LayoutParams.steady() {
 }
 
 // Size, camera, and bars this rotation
-class Screen(private val view: View, private val display: Display, private val ui: () -> Ui) {
+// shift: saved offset from the camera in dp for portrait (false) or landscape (true); eyes: idle pill holds eyes
+class Screen(private val view: View, private val display: Display, private val ui: () -> Ui,
+    private val shift: (Boolean) -> Pair<Float, Float> = { 0f to 0f }, private val eyes: () -> Boolean = { false }) {
     private val wm = view.context.getSystemService(WindowManager::class.java)
     private val real = DisplayMetrics()
     private val usable = DisplayMetrics()
@@ -70,6 +73,15 @@ class Screen(private val view: View, private val display: Display, private val u
     var wingBase = 0f
         private set
 
+    // Where the camera really is; hole follows it plus the shift
+    val cam = RectF()
+    private var barAt = 0f
+    var shiftX = 0f
+        private set
+    var shiftY = 0f
+        private set
+    val off get() = shiftX != 0f || shiftY != 0f
+
     fun measure() {
         @Suppress("DEPRECATION")
         display.getRealMetrics(real)
@@ -83,7 +95,27 @@ class Screen(private val view: View, private val display: Display, private val u
         val found = camera(cut)
         lens = found != null
         if (found != null) onLens(found) else floating(cut)
-        shape(cut)
+        barAt = barTop(cut)
+        cam.set(hole)
+        val (sx, sy) = shift(landscape)
+        nudge(ui().dp(sx), ui().dp(sy))
+    }
+
+    // Moved by a finger, px from the camera; stays in the status band
+    fun nudge(x: Float, y: Float) {
+        val u = ui()
+        val pad = u.dp(PAD_DP)
+        val half = max(cam.width() / 2 + pad, u.dp(PILL_DP) * if (eyes()) EYES_W / 2 else REST_W / 2)
+        val lo = min(0f, half + u.s4 - cam.centerX())
+        val hi = max(0f, w - half - u.s4 - cam.centerX())
+        shiftX = if (hi < lo) 0f else x.coerceIn(lo, hi)
+        // Never below the status bar: apps keep their top bars
+        val band = max(barAt, cam.bottom + pad)
+        val down = max(0f, band - pad - cam.bottom)
+        shiftY = y.coerceIn(-max(0f, cam.top - u.dp(2f)), down)
+        hole.set(cam)
+        hole.offset(shiftX, shiftY)
+        shape()
     }
 
     // Lags right after a turn
@@ -194,8 +226,11 @@ class Screen(private val view: View, private val display: Display, private val u
     // No lens: centred in the status bar
     private fun floating(cut: DisplayCutout?) {
         val u = ui()
-        val top = max(u.dp(4f), (barTop(cut) - u.dp(PILL_DP)) / 2)
-        hole.set(w / 2 - u.dp(10f), top + u.dp(PAD_DP), w / 2 + u.dp(10f), top + u.dp(PILL_DP) - u.dp(PAD_DP))
+        val bar0 = barTop(cut)
+        // Inside the status bar when there is one
+        val ph = if (bar0 > u.dp(16f)) min(u.dp(PILL_DP), bar0 - u.dp(4f)) else u.dp(PILL_DP)
+        val top = max(u.dp(2f), (bar0 - ph) / 2)
+        hole.set(w / 2 - u.dp(10f), top + u.dp(PAD_DP), w / 2 + u.dp(10f), top + ph - u.dp(PAD_DP))
     }
 
     private fun barTop(cut: DisplayCutout?): Float {
@@ -203,17 +238,20 @@ class Screen(private val view: View, private val display: Display, private val u
         return if (safe > 0) safe.toFloat() else bar
     }
 
-    private fun shape(cut: DisplayCutout?) {
+    private fun shape() {
         val u = ui()
         val pad = u.dp(PAD_DP)
-        // Same air above and below the lens
-        val tall = max(hole.bottom + pad - max(0f, hole.top - pad), u.dp(PILL_DP))
+        // Same air above and below the lens, never taller than the status bar
+        val least = if (barAt > u.dp(16f)) min(u.dp(PILL_DP), barAt) else u.dp(PILL_DP)
+        val tall = max(hole.bottom + pad - max(0f, hole.top - pad), least)
         val top = max(0f, hole.centerY() - tall / 2)
-        pill.set(hole.left - pad, top, hole.right + pad, top + tall)
-        statusBottom = max(pill.bottom, barTop(cut))
+        var bottom = top + tall
+        if (barAt > 0f) bottom = min(bottom, max(barAt, hole.bottom + u.dp(2f)))
+        pill.set(hole.left - pad, top, hole.right + pad, bottom)
+        statusBottom = max(pill.bottom, barAt)
         wingBase = max(pill.height() * 1.3f, u.dp(36f))
-        // Idle pill hugs the camera
-        val rw = pill.height() * 2.2f
+        // Idle pill hugs the camera; eyes need a little more
+        val rw = pill.height() * if (eyes()) EYES_W else REST_W
         val gap = u.s4
         rest.set(hole.centerX() - rw / 2, pill.top, hole.centerX() + rw / 2, pill.bottom)
         if (rest.left < gap) rest.offset(gap - rest.left, 0f)
@@ -229,5 +267,8 @@ class Screen(private val view: View, private val display: Display, private val u
         const val BIG_DP = 600
         private const val PILL_DP = 30f
         private const val PAD_DP = 5f
+        // Idle pill width per pill height
+        private const val REST_W = 2.2f
+        private const val EYES_W = 3.4f
     }
 }
