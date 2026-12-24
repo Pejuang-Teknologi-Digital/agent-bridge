@@ -56,7 +56,7 @@ namespace AgentBridge
                                 foreach (var b in Check(w, ui)) problems.Add(page + ": " + b);
                             }
                             ok(problems.Count == 0, "settings " + pass + " @" + (int)(ui * 100) + "% " + width + " wide, 3 pages" +
-                                (problems.Count == 0 ? "" : " [form " + w.ClientSize + ", content " + w.Content.Bounds + " client " + w.Content.ClientSize + ", vscroll " + w.Content.VerticalScroll.Visible + ", screen " + Screen.PrimaryScreen.Bounds.Size + "]:\n         " + string.Join("\n         ", problems.ToArray())));
+                                (problems.Count == 0 ? "" : " [form " + w.ClientSize + ", content " + w.Content.Bounds + " client " + w.Content.ClientSize + ", vscroll " + (w.Content is ScrollableControl && ((ScrollableControl)w.Content).VerticalScroll.Visible) + ", screen " + Screen.PrimaryScreen.Bounds.Size + "]:\n         " + string.Join("\n         ", problems.ToArray())));
                         }
                 }
             }
