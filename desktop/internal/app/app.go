@@ -83,6 +83,7 @@ func New() *App {
 	a.Mgr = core.NewManager(a.Link)
 	a.Mgr.ReplyOn = func() bool { a.mu.Lock(); defer a.mu.Unlock(); return a.S.ReplyOn }
 	a.Mgr.QueueOn = func() bool { a.mu.Lock(); defer a.mu.Unlock(); return a.S.QueueOn }
+	a.Mgr.ChatOn = func() bool { a.mu.Lock(); defer a.mu.Unlock(); return a.S.ChatOn }
 	a.Mgr.Changed = a.changed
 	// Sessions from before a restart (and, if chosen, ones that started first), before the hub
 	a.Mgr.StorePath = filepath.Join(config.Dir(), core.StoreFile)
@@ -98,6 +99,7 @@ func New() *App {
 	a.Link.OnDone = a.Mgr.PhoneDone
 	a.Link.OnQueue = a.Mgr.PhoneQueue
 	a.Link.OnQueueCancel = a.Mgr.PhoneQueueCancel
+	a.Link.OnChat = a.Mgr.Chat
 	a.Link.OnPaired = func(string) { a.Mgr.Tick(); a.changed() }
 	return a
 }
@@ -312,6 +314,16 @@ func (a *App) SetQueue(on bool) {
 	a.Mgr.Tick()
 }
 
+// SetChat: the phone chat page reads the session transcript (read-only).
+func (a *App) SetChat(on bool) {
+	a.mu.Lock()
+	a.S.ChatOn = on
+	s := a.S
+	a.mu.Unlock()
+	config.Save(s)
+	a.Mgr.Tick()
+}
+
 // SetDiscover: find Claude Code sessions that started before this app (read-only, local).
 func (a *App) SetDiscover(on bool) {
 	a.mu.Lock()
@@ -350,6 +362,7 @@ type Status struct {
 	ReplyOn      bool        `json:"replyOn"`
 	QueueOn      bool        `json:"queueOn"`
 	Discover     bool        `json:"discover"`
+	ChatOn       bool        `json:"chatOn"`
 	ReplyWait    int         `json:"replyWait"`
 	HookPort     int         `json:"hookPort"`
 	PhonePort    int         `json:"phonePort"`
@@ -360,7 +373,7 @@ type Status struct {
 
 func (a *App) Status() Status {
 	a.mu.Lock()
-	st := Status{RelayOn: a.S.RelayOn, RelayURL: a.S.RelayURL, ReplyOn: a.S.ReplyOn, QueueOn: a.S.QueueOn, Discover: a.S.Discover, ReplyWait: a.S.ReplyWait, HookPort: a.HookPort, PhonePort: a.PhonePort, WSL: append([]string(nil), a.S.WSL...)}
+	st := Status{RelayOn: a.S.RelayOn, RelayURL: a.S.RelayURL, ReplyOn: a.S.ReplyOn, QueueOn: a.S.QueueOn, Discover: a.S.Discover, ChatOn: a.S.ChatOn, ReplyWait: a.S.ReplyWait, HookPort: a.HookPort, PhonePort: a.PhonePort, WSL: append([]string(nil), a.S.WSL...)}
 	r := a.relay
 	a.mu.Unlock()
 	st.Paired, st.Device, st.Online = a.Link.IsPaired(), a.Link.Device(), a.Link.Online()

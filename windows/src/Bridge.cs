@@ -37,6 +37,7 @@ namespace AgentBridge
             M.Phone = Link;
             M.ReplyOn = () => C.ReplyOn;
             M.QueueOn = () => C.QueueOn;
+            M.ChatOn = () => C.ChatOn;
             // Sessions from before a restart (and, if chosen, ones that started first), before the hub
             M.StorePath = System.IO.Path.Combine(Config.Dir, SessionStore.FileName);
             M.Profiles = HookSetup.Profiles;
@@ -46,6 +47,7 @@ namespace AgentBridge
             Link.DoneReplied = M.PhoneDone;
             Link.Queued = M.PhoneQueue;
             Link.QueueCancelled = M.QueueCancel;
+            Link.Chat = M.Chat;
             Link.Paired = () => { M.Refresh(); Raise(); };
 
             Hub = new AgentHub(C.HookPort, C.HookToken, C.Wait) { HoldAsks = C.HoldAsks, ReplyOn = C.ReplyOn, ReplyWait = AgentReply.Wait(C.ReplyWait) };
@@ -244,6 +246,13 @@ namespace AgentBridge
             C.Discover = on;
             C.Save();
             if (on && !Config.TestMode) M.Discover(false);
+        }
+
+        public void SetChat(bool on)
+        {
+            C.ChatOn = on;
+            C.Save();
+            M.Refresh();
         }
 
         public void SetLan(bool on)

@@ -39,6 +39,8 @@ namespace AgentBridge
         public Action<int, Dictionary<string, object>> Replied;
         public Action<int, string> Queued;
         public Action<int> QueueCancelled;
+        // Protocol 5: {chat:{session, after}} answered in the decide reply
+        public Func<int, long, Dictionary<string, object>> Chat;
         public Action Paired;
 
         public PhoneLink()
@@ -366,8 +368,21 @@ namespace AgentBridge
             else if (path == "/phone/put" || path == "/phone/get") reply = "{\"ok\":false}";
             else if (path == "/phone/decide")
             {
-                Decide(req);
-                reply = "{\"ok\":true}";
+                // Protocol 5: the session's conversation, read from its transcript (nothing changes)
+                var chat = Json.Obj(req, "chat");
+                var cf = Chat;
+                if (chat != null)
+                {
+                    int session = (int)Json.Num(chat, "session", 0);
+                    var c = cf != null ? cf(session, (long)Math.Max(-1, Json.Num(chat, "after", -1))) : null;
+                    if (c == null) c = new Dictionary<string, object> { { "session", session }, { "items", new List<object>() }, { "more", false } };
+                    reply = Json.Encode(new Dictionary<string, object> { { "ok", true }, { "chat", c } });
+                }
+                else
+                {
+                    Decide(req);
+                    reply = "{\"ok\":true}";
+                }
             }
             else return new Answer { Status = 404 };
 

@@ -36,11 +36,21 @@ class AgentAsk(val id: Int, val agent: String, val project: String, val tool: St
 }
 class AskOption(val label: String, val description: String)
 class AskQuestion(val question: String, val header: String, val multi: Boolean, val options: List<AskOption>)
-// Command waiting for the session's next Stop (protocol 4)
-class QueueItem(val id: Int, val text: String, val at: Long)
+// Command for the session (protocol 4); sent: already handed to the agent at sentAt (protocol 5, kept a while)
+class QueueItem(val id: Int, val text: String, val at: Long, val sent: Boolean = false, val sentAt: Long = 0L)
 // handle: sessions[].id (protocol 4, 0 on older laptops); commands: the agent can take queued commands
+// wait (protocol 5): "held" (Stop held for a phone reply until waitUntil ms), "idle" (nothing holds it), "" while it works
 class AgentRun(val handle: Int, val agent: String, val project: String, val state: String, val activity: String,
-    val similar: List<Pair<String, Long>> = emptyList(), val commands: Boolean = false, val queue: List<QueueItem> = emptyList())
+    val similar: List<Pair<String, Long>> = emptyList(), val commands: Boolean = false, val queue: List<QueueItem> = emptyList(),
+    val wait: String = "", val waitUntil: Long = 0L) {
+    // Still waiting to go in (sent ones are listed too)
+    val waiting get() = queue.filter { !it.sent }
+}
+// One line of a session's conversation (protocol 5); role: user, assistant, tool, phone
+class ChatLine(val seq: Long, val role: String, val text: String, val at: Long)
+// more: older lines exist on the laptop; off: the laptop does not show the conversation;
+// reset: its transcript got shorter or was replaced (start over)
+class ChatPage(val session: Int, val items: List<ChatLine>, val more: Boolean, val off: Boolean, val reset: Boolean)
 // Finished turn; hold: the agent waits for a reply until `until` (ms)
 class AgentDone(val id: Int, val agent: String, val project: String, val summary: String, val secs: Int, val failed: Boolean, val at: Long, val hold: Boolean, val until: Long) {
     val waiting get() = hold && until > System.currentTimeMillis()
@@ -62,6 +72,8 @@ class Pc(private val context: Context, private val vault: Vault, private val pre
     private var lit = false
     // One sender: answers keep their order
     private val out = Executors.newSingleThreadExecutor()
+    // Chat reads: apart, so a slow read never holds an answer back
+    private val reads = Executors.newSingleThreadExecutor()
 
     @Volatile var asks: List<AgentAsk> = emptyList()
         private set
@@ -74,6 +86,14 @@ class Pc(private val context: Context, private val vault: Vault, private val pre
         private set
     // Command queue switched on in the desktop settings (protocol 4)
     @Volatile var queueOn = false
+        private set
+    // Laptop's protocol version (pv); 5 brings the chat page
+    @Volatile var pv = 0
+        private set
+    // Protocol 5 laptop settings: conversation on the phone (missing = on), Stop held for a reply (missing = off)
+    @Volatile var chatOn = true
+        private set
+    @Volatile var replyOn = false
         private set
 
     // New finished turns, on main
@@ -416,16 +436,19 @@ class Pc(private val context: Context, private val vault: Vault, private val pre
                 AgentRun(it.optInt("id", 0), it.optString("agent"), it.optString("project"), it.optString("state"), it.optString("activity"),
                     objects(it, "similar").map { x -> x.optString("label") to x.optLong("until") },
                     it.optBoolean("commands", false),
-                    objects(it, "queue").map { q -> QueueItem(q.optInt("id"), q.optString("text"), q.optLong("at")) })
+                    objects(it, "queue").map { q -> QueueItem(q.optInt("id"), q.optString("text"), q.optLong("at"), q.optString("state") == "sent", q.optLong("sentAt")) },
+                    it.optString("wait"), it.optLong("waitUntil"))
             }
             val newDone = objects(s, "finished").map {
                 AgentDone(it.optInt("id"), it.optString("agent"), it.optString("project"), it.optString("summary"), it.optInt("secs"),
                     it.optBoolean("failed"), it.optLong("at"), it.optBoolean("hold"), it.optLong("until"))
             }
             val qOn = s.optBoolean("queueOn", false)
+            val cOn = s.optBoolean("chatOn", true)
+            val rOn = s.optBoolean("replyOn", false)
             main.post {
                 if (gen == epoch) {
-                    asks = newAsks; runs = newRuns; done = newDone; queueOn = qOn
+                    asks = newAsks; runs = newRuns; done = newDone; queueOn = qOn; this.pv = pv; chatOn = cOn; replyOn = rOn
                     changed()
                     fresh(newDone)
                 }
@@ -492,9 +515,20 @@ class Pc(private val context: Context, private val vault: Vault, private val pre
         send(JSONObject().put("queue_cancel", item))
         runs = runs.map { r ->
             if (r.queue.none { it.id == item }) r
-            else AgentRun(r.handle, r.agent, r.project, r.state, r.activity, r.similar, r.commands, r.queue.filterNot { it.id == item })
+            else AgentRun(r.handle, r.agent, r.project, r.state, r.activity, r.similar, r.commands, r.queue.filterNot { it.id == item }, r.wait, r.waitUntil)
         }
         changed()
+    }
+
+    // Protocol 5: the session's conversation after line `after` (-1: from the start), read on the laptop; null when it did not answer
+    fun chat(session: Int, after: Long, got: (ChatPage?) -> Unit) {
+        reads.execute {
+            val r = key()?.let { reach(it, "/phone/decide", JSONObject().put("chat", JSONObject().put("session", session).put("after", after))) }
+            val c = r?.optJSONObject("chat")
+            val page = if (c == null) null else ChatPage(c.optInt("session", session), objects(c, "items").map { ChatLine(it.optLong("seq"), it.optString("role"), it.optString("text"), it.optLong("at")) },
+                c.optBoolean("more"), c.optBoolean("off"), c.optBoolean("reset"))
+            main.post { got(page) }
+        }
     }
 
     private fun send(body: JSONObject, sent: ((Boolean) -> Unit)? = null) {

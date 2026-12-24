@@ -183,6 +183,9 @@ func (u *UI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/api/queue":
 		a.SetQueue(boolean("on"))
 		writeJSON(w, map[string]any{"ok": true})
+	case "/api/chat":
+		a.SetChat(boolean("on"))
+		writeJSON(w, map[string]any{"ok": true})
 	case "/api/discover":
 		a.SetDiscover(boolean("on"))
 		writeJSON(w, map[string]any{"ok": true})

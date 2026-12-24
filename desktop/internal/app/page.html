@@ -245,7 +245,7 @@
         <div class="seg" role="radiogroup" aria-labelledby="lblTheme" id="themeSeg">
           <button role="radio" data-v="system" data-t="Sistem">Sistem</button><button role="radio" data-v="dark" data-t="Gelap">Gelap</button><button role="radio" data-v="light" data-t="Terang">Terang</button></div></div>
     </div>
-    <div class="ver"><span id="ver">agent-bridge</span><br><span data-t="Berbasis Tepi · lisensi MIT">Berbasis Tepi · lisensi MIT</span></div>
+    <div class="ver"><span id="ver">Agent Bridge</span></div>
   </div>
 
   <main id="main">
@@ -375,6 +375,9 @@
         <div class="row"><span class="tile"><svg class="i"><use href="#i-agent"/></svg></span>
           <div class="txt"><div class="t" id="lblDiscover" data-t="Temukan sesi Claude yang sudah berjalan">Temukan sesi Claude yang sudah berjalan</div><div class="d" data-t="Sesi yang aktif 30 menit terakhir muncul sebagai diam. Hanya dibaca di komputer ini">Sesi yang aktif 30 menit terakhir muncul sebagai diam. Hanya dibaca di komputer ini</div></div>
           <div class="ctl"><label class="sw"><input type="checkbox" role="switch" id="discover" aria-labelledby="lblDiscover"><span></span></label></div></div>
+        <div class="row"><span class="tile"><svg class="i"><use href="#i-reply"/></svg></span>
+          <div class="txt"><div class="t" id="lblChat" data-t="Tampilkan percakapan di HP">Tampilkan percakapan di HP</div><div class="d" data-t="Halaman sesi di HP memuat isi percakapan agen dari transkrip. Hanya dibaca di komputer ini">Halaman sesi di HP memuat isi percakapan agen dari transkrip. Hanya dibaca di komputer ini</div></div>
+          <div class="ctl"><label class="sw"><input type="checkbox" role="switch" id="chatOn" aria-labelledby="lblChat"><span></span></label></div></div>
       </div>
       <div class="msg" id="otherMsg"></div>
       <div class="gap"></div>
@@ -430,7 +433,6 @@ const root = document.documentElement;
 const EN = {
   'Pengaturan': 'Settings', 'Pengaturan agent-bridge': 'agent-bridge Settings', 'Mulai': 'Get started', 'HP dan akun': 'Phone & account', 'Agen coding': 'Coding agents', 'Notifikasi': 'Notifications',
   'Mulai saat login': 'Start at login', 'Bahasa': 'Language', 'Tema': 'Theme', 'Sistem': 'System', 'Gelap': 'Dark', 'Terang': 'Light',
-  'Berbasis Tepi · lisensi MIT': 'Based on Tepi · MIT license',
   'Pindahkan dulu ke Applications': 'Move it to Applications first',
   'Seret AgentBridge ke folder Applications, keluarkan disk image, lalu buka dari Applications. Kalau dijalankan dari sini, agen tidak bisa menemukan aplikasi.': 'Drag AgentBridge to the Applications folder, eject the disk image, then open it from Applications. Run from here, agents cannot find the app.',
   'Ada yang tidak jalan': 'Something is not working',
@@ -446,7 +448,7 @@ const EN = {
   'Di komputer ini': 'On this computer', 'Agen di WSL': 'Agents in WSL', 'Distro WSL': 'WSL distros', 'Pasang hook Claude Code dan Codex di distro WSL. Interop WSL harus menyala.': 'Install Claude Code and Codex hooks in a WSL distro. WSL interop must be on.',
   'Cari distro': 'Find distros', 'Agen lewat SSH': 'Agents over SSH', 'Skrip sh + hook untuk server Linux, disambung dengan': 'sh script + hooks for a Linux server, connected with', 'Buat skrip': 'Make script',
   'Dari HP (Claude Code)': 'From the phone (Claude Code)', 'Balas agen yang selesai dari HP': 'Reply to finished agents from the phone', 'Agen menunggu balasanmu sebelum benar-benar berhenti': 'The agent waits for your reply before it really stops',
-  'Tunggu balasan': 'Wait for a reply', 'dtk': 's', 'Terima perintah dari HP': 'Take commands from the phone', 'Dikirim saat agen selesai bekerja': 'Sent when the agent finishes working', 'Temukan sesi Claude yang sudah berjalan': 'Find Claude sessions already running', 'Sesi yang aktif 30 menit terakhir muncul sebagai diam. Hanya dibaca di komputer ini': 'Sessions active in the last 30 minutes show as idle. Read on this computer only',
+  'Tunggu balasan': 'Wait for a reply', 'dtk': 's', 'Terima perintah dari HP': 'Take commands from the phone', 'Dikirim saat agen selesai bekerja': 'Sent when the agent finishes working', 'Temukan sesi Claude yang sudah berjalan': 'Find Claude sessions already running', 'Sesi yang aktif 30 menit terakhir muncul sebagai diam. Hanya dibaca di komputer ini': 'Sessions active in the last 30 minutes show as idle. Read on this computer only', 'Tampilkan percakapan di HP': 'Show the conversation on the phone', 'Halaman sesi di HP memuat isi percakapan agen dari transkrip. Hanya dibaca di komputer ini': 'The phone session page shows the agent conversation from its transcript. Read on this computer only',
   'Izinkan yang serupa': 'Allow similar', 'Di HP: setujui sekali, lalu alat dan pola yang sama lolos 10 menit di sesi itu. Permintaan berisiko selalu ditanya lagi.': 'On the phone: approve once and the same tool and pattern pass for 10 minutes in that session. Risky requests are always asked again.',
   'Apa yang sampai ke HP, dan yang sedang berjalan.': 'What reaches the phone, and what is running now.', 'Ke HP': 'To the phone',
   'Izin dan pertanyaan': 'Permissions and questions', 'Agen menunggu jawabanmu; terminal tetap bisa menjawab': 'The agent waits for your answer; the terminal can still answer', 'Selalu': 'Always',
@@ -551,7 +553,7 @@ async function refresh() {
 
 function paint(d) {
   const s = d.status;
-  if (d.version) $('ver').textContent = 'agent-bridge ' + d.version;
+  if (d.version) $('ver').textContent = 'Agent Bridge ' + d.version;
   const todo = s.agents.filter((a) => a.Present && !a.Linked);
   const done = s.agents.filter((a) => a.Present && a.Linked);
   const ready = s.paired && !todo.length && !s.notInstalled;
@@ -610,6 +612,7 @@ function paint(d) {
     $('autostart').checked = d.autostart;
     $('queueOn').checked = s.queueOn;
     $('discover').checked = s.discover;
+    $('chatOn').checked = s.chatOn;
     $('lanOn').checked = s.lanOn;
   }
   $('waitRow').classList.toggle('dis', !$('replyOn').checked);
@@ -712,6 +715,11 @@ async function saveReply() {
 $('replyOn').onchange = saveReply; $('replyWait').onchange = saveReply;
 $('queueOn').onchange = async () => {
   try { await api('/api/queue', { on: $('queueOn').checked }); say('otherMsg', T('Tersimpan')); }
+  catch (err) { say('otherMsg', err.message, true); }
+  refresh();
+};
+$('chatOn').onchange = async () => {
+  try { await api('/api/chat', { on: $('chatOn').checked }); say('otherMsg', T('Tersimpan')); }
   catch (err) { say('otherMsg', err.message, true); }
   refresh();
 };

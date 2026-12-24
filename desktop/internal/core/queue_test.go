@@ -20,9 +20,20 @@ func session(project string) func(s *ojson.Object) any {
 	}
 }
 
+// queued: the items still waiting (protocol 5 keeps sent ones listed with state "sent").
+func queued(x any) []any {
+	out := []any{}
+	for _, q := range ojson.Arr(x, "queue") {
+		if ojson.Str(q, "state") != "sent" {
+			out = append(out, q)
+		}
+	}
+	return out
+}
+
 func queueLen(project string, n int) func(s *ojson.Object) any {
 	return func(s *ojson.Object) any {
-		if x, ok := session(project)(s).(*ojson.Object); ok && len(ojson.Arr(x, "queue")) == n {
+		if x, ok := session(project)(s).(*ojson.Object); ok && len(queued(x)) == n {
 			return x
 		}
 		return nil
@@ -41,7 +52,7 @@ func TestE2ECommandQueue(t *testing.T) {
 	r.decide(ojson.New("queue", ojson.New("session", sid, "text", "jalankan lint")))
 	r.decide(ojson.New("queue", ojson.New("session", sid, "text", "lalu commit")))
 	s = r.poll(queueLen("api", 2)).(*ojson.Object)
-	first := ojson.Arr(s, "queue")[0]
+	first := queued(s)[0]
 	if ojson.Str(first, "text") != "jalankan lint" || ojson.Num(first, "at", 0) == 0 {
 		t.Fatal(ojson.String(s))
 	}
@@ -70,7 +81,7 @@ func TestE2ECommandQueue(t *testing.T) {
 		r.decide(ojson.New("queue", ojson.New("session", sid, "text", strings.Repeat("x", 5000))))
 	}
 	s = r.poll(queueLen("api", 5)).(*ojson.Object)
-	if len(ojson.Str(ojson.Arr(s, "queue")[0], "text")) != ReplyMax {
+	if len(ojson.Str(queued(s)[0], "text")) != ReplyMax {
 		t.Fatal("cap")
 	}
 	// Expired after 30 minutes

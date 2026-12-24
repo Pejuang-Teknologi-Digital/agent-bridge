@@ -77,7 +77,7 @@
     <string name="disconnect">Putuskan</string>
     <string name="pc_forget">Putuskan %1$s?</string>
     <string name="pc_forget_sub">Untuk tersambung lagi perlu kode baru dari laptop</string>
-    <string name="about">Agent Bridge %1$s · PT Pejuang Teknologi Digital · berbasis Tepi Android (MIT)</string>
+    <string name="about">Agent Bridge %1$s</string>
 
     <!-- Layanan -->
     <string name="link_channel">Sambungan</string>
@@ -111,6 +111,7 @@
     <string name="always_allow">Selalu izinkan di sesi ini</string>
     <string name="always_note">Selalu izinkan: permintaan yang persis sama lewat tanpa bertanya sampai sesi berakhir.</string>
     <string name="always_what">Selalu izinkan di sesi ini: %1$s</string>
+    <string name="always_short">Selalu</string>
     <string name="ask_pick_any">Pilih beberapa</string>
     <string name="ask_pick_one">Pilih satu</string>
     <string name="ask_other">Jawaban lain (boleh kosong)</string>
@@ -126,6 +127,9 @@
     <string name="plan_read">Baca rencana</string>
     <string name="island_collapse">Kecilkan</string>
     <string name="island_all_options">Semua %1$d pilihan…</string>
+    <plurals name="island_waiting_short">
+        <item quantity="other">%1$d menunggu</item>
+    </plurals>
     <plurals name="island_waiting">
         <item quantity="other">%1$d agen menunggu</item>
     </plurals>
@@ -171,4 +175,20 @@
     <plurals name="queue_n">
         <item quantity="other">%1$d perintah antre</item>
     </plurals>
+
+    <!-- Session chat (protocol 5) -->
+    <string name="chat_hint">Pesan untuk agen</string>
+    <string name="chat_working">Bekerja · %1$s</string>
+    <string name="chat_terminal">Menunggu di terminal · %1$s</string>
+    <string name="chat_held">Menunggu balasan HP · %1$s</string>
+    <string name="chat_idle">Agen diam — perintah masuk setelah terminal dipakai lagi</string>
+    <string name="chat_idle_hint">Nyalakan \"Tunggu balasan dari HP\" di PC supaya langsung masuk.</string>
+    <string name="chat_pending">menunggu</string>
+    <string name="chat_sent">terkirim ✓</string>
+    <string name="chat_from_phone">dari HP</string>
+    <string name="chat_empty">Belum ada pesan</string>
+    <string name="chat_off">Percakapan disembunyikan: \"Tampilkan percakapan di HP\" mati di PC.</string>
+    <string name="chat_old">Perbarui agent-bridge di laptop untuk melihat percakapan di sini.</string>
+    <string name="chat_more">Pesan lama ada di PC.</string>
+    <string name="chat_claude_only">Hanya sesi Claude Code yang menampilkan percakapan dan menerima perintah.</string>
 </resources>

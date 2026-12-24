@@ -38,7 +38,7 @@ namespace AgentBridge
             Directory.CreateDirectory(Path.Combine(root, "home"));
             Console.WriteLine("temp: " + root);
             Ok(Config.TestMode && Config.Dir.StartsWith(root) && Config.Home.StartsWith(root), "isolated dirs");
-            var steps = new Action[] { HookOutput, QueueAtStop, PhoneWire, ClaudeCoexist, CommandCoexist, RelayHeaders, PairLinks, RelayCli, BakedDefaults, Persist, SettingsPages, IslandViews };
+            var steps = new Action[] { HookOutput, QueueAtStop, WaitAndSent, ChatTranscript, PhoneWire, ClaudeCoexist, CommandCoexist, RelayHeaders, PairLinks, RelayCli, BakedDefaults, Persist, SettingsPages, IslandViews };
             foreach (var s in steps)
             {
                 Console.WriteLine(s.Method.Name);
@@ -148,7 +148,7 @@ namespace AgentBridge
                 Eq(2, q.Count, "two queued");
                 Eq("jalankan tes", q[0].Text, "text cleaned (trim, hidden chars)");
                 var state = Json.Parse(m.StateJson()) as Dictionary<string, object>;
-                Eq(4, (int)Json.Num(state, "pv", 0), "state pv 4");
+                Eq(5, (int)Json.Num(state, "pv", 0), "state pv 5");
                 Ok(Json.True(state, "queueOn"), "state queueOn");
                 var ss = Json.Arr(state, "sessions");
                 var sq = Json.Arr(ss[0], "queue");
@@ -224,6 +224,211 @@ namespace AgentBridge
             finally { hub.Stop(); }
         }
 
+        class FakePhone : IPhoneSink
+        {
+            public void Publish(string state) { }
+            public bool IsPaired { get { return true; } }
+            public bool Online { get { return true; } }
+        }
+
+        static Dictionary<string, object> PhoneSession(Manager m, int handle)
+        {
+            var st = Json.Parse(m.StateJson()) as Dictionary<string, object>;
+            return Array.Find(Json.Arr(st, "sessions"), x => (int)Json.Num(x, "id", 0) == handle) as Dictionary<string, object>;
+        }
+
+        // 2b. Protocol 5: sessions[].wait (held / idle / absent), queue items queued -> sent
+        static void WaitAndSent()
+        {
+            var m = new Manager { Phone = new FakePhone(), ReplyOn = () => true };
+            m.OnHook(H("UserPromptSubmit", "w1"));
+            var s = m.Sessions.Find(x => x.Id == "w1");
+            var ps = PhoneSession(m, s.Handle);
+            Ok(ps != null && !ps.ContainsKey("wait"), "working: no wait");
+            Ok(!ps.ContainsKey("waitUntil"), "working: no waitUntil");
+
+            // Queued while working, handed over at Stop: listed as sent, never as waiting
+            m.PhoneQueue(s.Handle, "jalankan tes");
+            var q = Json.Arr(PhoneSession(m, s.Handle), "queue");
+            Ok(q.Length == 1 && Json.Str(q[0], "state") == "queued" && !((Dictionary<string, object>)q[0]).ContainsKey("sentAt"), "queue item state queued, no sentAt");
+            Eq("jalankan tes", m.TakeQueued("w1"), "taken at Stop");
+            q = Json.Arr(PhoneSession(m, s.Handle), "queue");
+            Ok(q.Length == 1 && Json.Str(q[0], "state") == "sent" && Json.Num(q[0], "sentAt", 0) > 0, "taken item listed as sent with sentAt");
+            Eq(0, m.QueueOf(s).Count, "sent item not in the waiting queue");
+            Eq(1, m.SentOf(s).Count, "sent item kept");
+            Eq(null, m.TakeQueued("w1"), "sent item never delivered twice");
+            m.QueueCancel((int)Json.Num(q[0], "id", 0));
+            Eq(1, m.SentOf(s).Count, "cancel of a sent item: no-op");
+            for (int i = 0; i < 7; i++) m.PhoneQueue(s.Handle, "cmd " + i);
+            Eq(5, m.QueueOf(s).Count, "sent items do not count against max 5");
+            foreach (var x in m.QueueOf(s)) m.QueueCancel(x.Id);
+            m.SentOf(s)[0].SentUtc = DateTime.UtcNow.AddMinutes(-31);
+            Eq(0, m.SentOf(s).Count, "sent item gone 30 min after sentAt");
+
+            // Stop with nothing holding it: idle
+            m.OnHook(H("Stop", "w1"));
+            ps = PhoneSession(m, s.Handle);
+            Eq("idle", Json.Str(ps, "wait"), "done, not held: wait idle");
+            Ok(!ps.ContainsKey("waitUntil"), "idle: no waitUntil");
+
+            // Long turn, Stop held for the phone: held + waitUntil
+            m.OnHook(H("UserPromptSubmit", "w1"));
+            s.TurnStartedUtc = DateTime.UtcNow.AddSeconds(-90);
+            var hold = new StopHold { SessionId = "w1", UntilUtc = DateTime.UtcNow.AddMinutes(5) };
+            var ev = H("Stop", "w1");
+            ev.Hold = hold;
+            m.OnHook(ev);
+            ps = PhoneSession(m, s.Handle);
+            Eq("held", Json.Str(ps, "wait"), "held Stop: wait held");
+            Eq(Fmt.UnixMs(hold.UntilUtc), (long)Json.Num(ps, "waitUntil", 0), "waitUntil = hold end");
+            // A command while held goes in at once, and shows as sent
+            m.PhoneQueue(s.Handle, "lanjut");
+            Eq("lanjut", hold.Reply, "held Stop takes the command");
+            ps = PhoneSession(m, s.Handle);
+            Ok(!ps.ContainsKey("wait"), "working again: no wait");
+            q = Json.Arr(ps, "queue");
+            Ok(q.Length == 1 && Json.Str(q[0], "state") == "sent" && Json.Str(q[0], "text") == "lanjut", "command into a held Stop listed as sent");
+            m.HoldOver(hold);
+
+            // Restored session: idle
+            var r = new Manager();
+            r.OnHook(H("SessionStart", "w2"));
+            Eq("idle", Json.Str(PhoneSession(r, r.Sessions[0].Handle), "wait"), "ready: wait idle");
+            // Waiting for a permission in the terminal: no wait
+            r.OnHook(H("Notification", "w2", "claude", ",\"notification_type\":\"permission_prompt\""));
+            Ok(!PhoneSession(r, r.Sessions[0].Handle).ContainsKey("wait"), "waiting for permission: no wait");
+
+            // Island "keep planning": optional feedback goes back as the deny reason
+            var pm = new Manager();
+            string planInput = ",\"tool_name\":\"ExitPlanMode\",\"tool_input\":{\"plan\":\"# R\\n1. a\"}";
+            var pev = H("PreToolUse", "pl1", "claude", planInput);
+            var pa = new Approval { SessionId = "pl1", Event = "PreToolUse" };
+            AgentAsk.Prepare(pa, "ExitPlanMode", Json.Obj(pev.Data, "tool_input"));
+            pev.Approval = pa;
+            pm.OnHook(pev);
+            Eq(1, pm.Approvals.Count, "plan card shown");
+            pm.PlanFeedback(pa.Id, "  tambah tes  ");
+            Ok(pa.Decision == "deny" && pa.Feedback == "tambah tes" && pm.Approvals.Count == 0, "plan feedback: deny with reason");
+            Ok(AgentHub.Decision(pa).Contains("tambah tes"), "plan feedback reaches the hook output");
+        }
+
+        static string JUser(string text, string extra = "") { return "{\"type\":\"user\",\"timestamp\":\"2026-12-24T12:10:47.278Z\"" + extra + ",\"message\":{\"role\":\"user\",\"content\":" + Json.Encode(text) + "}}\n"; }
+
+        static string JBlocks(string blocks, string extra = "") { return "{\"type\":\"assistant\",\"timestamp\":\"2026-12-24T12:10:48.000Z\"" + extra + ",\"message\":{\"role\":\"assistant\",\"content\":[" + blocks + "]}}\n"; }
+
+        // 2c. Protocol 5: transcript as chat (fake jsonl), incremental, setting off, other agents
+        static void ChatTranscript()
+        {
+            string file = Path.Combine(root, "chat-home", ".claude", "projects", "C--proj-chat", "c1.jsonl");
+            string longText = new string('x', 5000);
+            var sb = new StringBuilder();
+            sb.Append(JUser("halo agen"));
+            sb.Append(JBlocks("{\"type\":\"thinking\",\"thinking\":\"rahasia pikiran\",\"signature\":\"abc\"}"));
+            sb.Append(JBlocks("{\"type\":\"text\",\"text\":\"Siap, saya cek.\"}"));
+            sb.Append(JBlocks("{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"Bash\",\"input\":{\"command\":\"git status && echo 0123456789012345678901234567890123456789012345678901234567890123456789 TOKEN=rahasia\"}}"));
+            sb.Append("{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"t1\",\"content\":\"isi hasil\"}]}}\n");
+            sb.Append("{bad json line\n");
+            sb.Append("not json at all\n");
+            sb.Append(JBlocks("{\"type\":\"text\",\"text\":" + Json.Encode(longText) + "}"));
+            sb.Append(JUser("Stop hook feedback:\nlanjutkan dari HP", ",\"isMeta\":true,\"hookFeedback\":{\"event\":\"Stop\"}"));
+            sb.Append(JUser("Stop hook feedback:\n[curl -s -m 630 http://127.0.0.1:1/hook]: perintah lama"));
+            sb.Append(JUser("<command-name>/clear</command-name>"));
+            sb.Append(JUser("info meta", ",\"isMeta\":true"));
+            sb.Append(JBlocks("{\"type\":\"text\",\"text\":\"subagent\"}", ",\"isSidechain\":true"));
+            sb.Append("{\"type\":\"system\",\"content\":\"sistem\"}\n");
+            sb.Append(JBlocks("{\"type\":\"text\",\"text\":\"Dua blok\"},{\"type\":\"tool_use\",\"id\":\"t2\",\"name\":\"Read\",\"input\":{\"file_path\":\"C:\\\\proj\\\\chat\\\\app.cs\"}}"));
+            Write(file, sb.ToString());
+
+            bool more;
+            var items = AgentChat.Read(file, -1, out more);
+            var roles = new List<string>();
+            foreach (var x in items) roles.Add(x.Role);
+            Eq("user,assistant,tool,assistant,phone,phone,assistant,tool", string.Join(",", roles.ToArray()), "transcript roles (thinking, tool_result, meta, sidechain, system, malformed skipped)");
+            Ok(!more, "whole small file: more false");
+            if (items.Count == 8)
+            {
+                Eq("halo agen", items[0].Text, "user text");
+                Eq("Siap, saya cek.", items[1].Text, "assistant text");
+                Eq("Bash · " + "git status && echo 0123456789012345678901234567890123456789012345678901234567890123456789 TOKEN=rahasia".Substring(0, 60) + "…", items[2].Text, "Bash tool line: first 60 chars only, then …");
+                Ok(items[2].Text.IndexOf("rahasia") < 0, "rest of the command not sent");
+                Eq(4001, items[3].Text.Length, "long assistant text trimmed to 4000 + …");
+                Eq("lanjutkan dari HP", items[4].Text, "Stop hook feedback = phone, prefix removed");
+                Eq("perintah lama", items[5].Text, "old hook feedback format: command prefix removed");
+                Eq("Read · app.cs", items[7].Text, "second block of a line: tool line");
+                Ok(items[0].At == Fmt.UnixMs(new DateTime(2026, 12, 24, 12, 10, 47, 278, DateTimeKind.Utc)), "at from timestamp (ms)");
+                bool rising = true;
+                for (int i = 1; i < items.Count; i++) rising &= items[i].Seq > items[i - 1].Seq;
+                Ok(rising && items[0].Seq == 0, "seq = byte offset (first line 0), rising");
+                Ok(items[7].Seq == items[6].Seq + 1, "blocks of one line: consecutive seq");
+            }
+            string joined = "";
+            foreach (var x in items) joined += x.Text + "\n";
+            Ok(joined.IndexOf("rahasia pikiran") < 0 && joined.IndexOf("isi hasil") < 0 && joined.IndexOf("subagent") < 0 && joined.IndexOf("/clear") < 0 && joined.IndexOf("info meta") < 0, "thinking, tool results, sidechain, commands, meta not shown");
+
+            // Incremental: nothing new after the last seq, then one appended line
+            long last = items.Count > 0 ? items[items.Count - 1].Seq : 0;
+            Eq(0, AgentChat.Read(file, last, out more).Count, "after last seq: nothing");
+            // Same size and time: cached, same seq
+            Eq(items.Count, AgentChat.Read(file, -1, out more).Count, "read again: same items");
+            File.AppendAllText(file, JBlocks("{\"type\":\"text\",\"text\":\"Selesai.\"}"), new UTF8Encoding(false));
+            var next = AgentChat.Read(file, last, out more);
+            Ok(next.Count == 1 && next[0].Text == "Selesai." && next[0].Role == "assistant" && next[0].Seq > last, "appended line comes after `after`");
+            // Line still being written (no newline): not yet
+            File.AppendAllText(file, "{\"type\":\"user\",\"message\":{\"content\":\"setengah", new UTF8Encoding(false));
+            Eq(1, AgentChat.Read(file, last, out more).Count, "partial last line skipped");
+
+            // Big file: tail only, newest 40, more = true
+            string big = Path.Combine(root, "chat-home", ".claude", "projects", "C--proj-chat", "big.jsonl");
+            var bb = new StringBuilder();
+            for (int i = 0; i < 400; i++) bb.Append(JUser("pesan " + i + " " + new string('y', 900)));
+            Write(big, bb.ToString());
+            var tail = AgentChat.Read(big, -1, out more);
+            Eq(AgentChat.MaxItems, tail.Count, "max 40 items");
+            Ok(more, "older items exist: more true");
+            Ok(tail.Count > 0 && tail[tail.Count - 1].Text.StartsWith("pesan 399 "), "newest last");
+            var after = AgentChat.Read(big, tail[tail.Count - 3].Seq, out more);
+            Ok(after.Count == 2 && !more, "incremental on a big file: 2 newer, more false");
+
+            // Through the manager: by handle, setting off, other agents
+            var m = new Manager();
+            m.OnHook(H("UserPromptSubmit", "c1", "claude", ",\"transcript_path\":" + Json.Encode(file)));
+            m.OnHook(H("UserPromptSubmit", "x1", "codex"));
+            int h = m.Sessions.Find(x => x.Id == "c1").Handle;
+            var c = m.Chat(h, -1);
+            Eq(9, Json.Arr(c, "items").Length, "manager chat: items from the session transcript");
+            Ok(Json.Encode(c).Contains("\"role\":\"phone\""), "chat JSON has roles");
+            Eq(h, (int)Json.Num(c, "session", 0), "chat session = handle");
+            Ok(!c.ContainsKey("off"), "on: no off flag");
+            Eq(0, Json.Arr(m.Chat(m.Sessions.Find(x => x.Id == "x1").Handle, -1), "items").Length, "codex session: no items");
+            Eq(0, Json.Arr(m.Chat(987654, -1), "items").Length, "unknown handle: no items");
+            m.ChatOn = () => false;
+            c = m.Chat(h, -1);
+            Ok(Json.Arr(c, "items").Length == 0 && Json.True(c, "off"), "setting off: no items, off true");
+            m.ChatOn = () => true;
+            // WSL/SSH style path not on this machine: no items, no error
+            var w = new Manager();
+            w.OnHook(H("UserPromptSubmit", "l1", "claude", ",\"transcript_path\":\"/home/dev/.claude/projects/x/l1.jsonl\""));
+            Eq(0, Json.Arr(w.Chat(w.Sessions[0].Handle, -1), "items").Length, "unreadable (WSL/SSH) transcript: no items");
+            Ok(!new Config().Has("chatOn") && new Config().ChatOn, "setting default on");
+            // Shorter transcript (replaced): reset, from the start
+            bool reset;
+            var again = AgentChat.Read(file, 10000000, out more, out reset);
+            Ok(reset && again.Count > 0, "after past the end: reset, items from the start");
+            AgentChat.Read(file, last, out more, out reset);
+            Ok(!reset, "normal after: no reset");
+            Ok(!m.Chat(h, -1).ContainsKey("reset") && (bool)m.Chat(h, 99999999)["reset"], "manager chat: reset flag");
+            // Few long lines: a first look reads 1 MB once
+            string wide = Path.Combine(root, "chat-home", ".claude", "projects", "C--proj-chat", "wide.jsonl");
+            var wb = new StringBuilder();
+            for (int i = 0; i < 30; i++) wb.Append(JUser("panjang " + i, ",\"pad\":\"" + new string('z', 20000) + "\""));
+            Write(wide, wb.ToString());
+            var wl = AgentChat.Read(wide, -1, out more);
+            Ok(wl.Count == 30 && wl[0].Text == "panjang 0", "few items in 256 KB: 1 MB read once (" + wl.Count + ")");
+            // Top-level flags
+            var st = Json.Parse(m.StateJson()) as Dictionary<string, object>;
+            Ok(Json.True(st, "chatOn") && st.ContainsKey("replyOn") && !Json.True(st, "replyOn"), "state replyOn/chatOn");
+        }
+
         // Phone side of /phone/*: pairing, sealed decide with queue/queue_cancel, harmless push/put/get
         static string Call(PhoneLink link, byte[] k, string path, string json, out int status)
         {
@@ -245,6 +450,7 @@ namespace AgentBridge
             link.Queued = m.PhoneQueue;
             link.QueueCancelled = m.QueueCancel;
             link.Decided = m.PhoneDecide;
+            link.Chat = m.Chat;
             Ok(!link.Listening, "no LAN listener unless asked");
             string code = link.NewCode();
             int st;
@@ -269,6 +475,10 @@ namespace AgentBridge
             Ok(Json.Encode(ev).Contains("\"o\":[]"), "o is an empty array");
             Call(link, k, "/phone/decide", "{\"queue_cancel\":" + (int)Json.Num(q[0], "id", 0) + "}", out st);
             Eq(0, m.QueueOf(m.Sessions[0]).Count, "decide queue_cancel");
+            // Protocol 5: chat answered in the sealed decide reply (no transcript here: no items)
+            var cr = Json.Parse(Call(link, k, "/phone/decide", "{\"chat\":{\"session\":" + handle + ",\"after\":0}}", out st)) as Dictionary<string, object>;
+            Ok(Json.True(cr, "ok") && Json.Obj(cr, "chat") != null && (int)Json.Num(Json.Obj(cr, "chat"), "session", 0) == handle, "decide chat: ok + chat object");
+            Ok(Json.Arr(Json.Obj(cr, "chat"), "items").Length == 0 && !Json.True(Json.Obj(cr, "chat"), "more"), "decide chat: no transcript, no items");
             Eq("{\"ok\":true}", Call(link, k, "/phone/push", "{\"battery\":50}", out st), "push ok:true");
             Eq("{\"ok\":false}", Call(link, k, "/phone/put", "{\"name\":\"a.txt\"}", out st), "put ok:false");
             Eq("{\"ok\":false}", Call(link, k, "/phone/get", "{\"id\":1}", out st), "get ok:false");

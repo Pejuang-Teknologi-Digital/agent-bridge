@@ -13,6 +13,9 @@ namespace AgentBridge
         public readonly int Id = Interlocked.Increment(ref nextId);
         public string Text = "";
         public DateTime AtUtc = DateTime.UtcNow;
+        // Handed to the agent (protocol 5: listed as "sent" for QueueExpireMinutes after this); MinValue = still queued
+        public DateTime SentUtc = DateTime.MinValue;
+        public bool Sent { get { return SentUtc > DateTime.MinValue; } }
     }
 
     class AgentSession
@@ -47,7 +50,7 @@ namespace AgentBridge
         public readonly HashSet<string> TurnFiles = new HashSet<string>();
         public int TurnCommands, TurnFailed;
         public DateTime StartedUtc = DateTime.UtcNow, LastUtc = DateTime.UtcNow, TurnStartedUtc;
-        // Commands from the phone waiting for this session's next Stop, oldest first
+        // Commands from the phone, oldest first: waiting for this session's next Stop, or sent (kept a while for the phone)
         public readonly List<QueueItem> Queue = new List<QueueItem>();
         // Only Claude Code continues from a Stop hook
         public bool TakesCommands { get { return Agent == "claude"; } }
@@ -246,12 +249,23 @@ namespace AgentBridge
 
         static int Rank(AgentState s) { return s == AgentState.Waiting ? 0 : s == AgentState.Working ? 1 : s == AgentState.Done ? 2 : s == AgentState.Ready ? 3 : 4; }
 
+        // Commands still waiting (not the sent ones)
         public List<QueueItem> QueueOf(AgentSession s)
         {
             lock (Sync)
             {
                 Prune(s);
-                return new List<QueueItem>(s.Queue);
+                return s.Queue.FindAll(q => !q.Sent);
+            }
+        }
+
+        // Commands already handed to the agent, still listed for the phone
+        public List<QueueItem> SentOf(AgentSession s)
+        {
+            lock (Sync)
+            {
+                Prune(s);
+                return s.Queue.FindAll(q => q.Sent);
             }
         }
 
@@ -605,6 +619,16 @@ namespace AgentBridge
             });
         }
 
+        // Island: keep planning, with optional feedback as the reason
+        public void PlanFeedback(int id, string feedback)
+        {
+            Locked(delegate
+            {
+                var a = Find(id);
+                if (a != null && a.Kind == "plan") DecideCore(a, "deny", null, AgentAsk.CleanFeedback(feedback ?? ""));
+            });
+        }
+
         // Phone: /phone/decide {id, decision, seen, similar}. Cut requests are never allowed remotely.
         public void PhoneDecide(int id, string decision, bool whole, bool similar)
         {
@@ -763,10 +787,29 @@ namespace AgentBridge
 
         // Command queue from the phone
 
+        // Sent items kept for the phone, newest
+        public const int SentKeep = 10;
+
         static void Prune(AgentSession s)
         {
             var cut = DateTime.UtcNow.AddMinutes(-QueueExpireMinutes);
-            s.Queue.RemoveAll(q => q.AtUtc <= cut);
+            s.Queue.RemoveAll(q => q.Sent ? q.SentUtc <= cut : q.AtUtc <= cut);
+            int sent = s.Queue.FindAll(q => q.Sent).Count;
+            for (int i = 0; i < s.Queue.Count && sent > SentKeep; )
+            {
+                if (s.Queue[i].Sent) { s.Queue.RemoveAt(i); sent--; }
+                else i++;
+            }
+        }
+
+        static int Pending(AgentSession s) { return s.Queue.FindAll(q => !q.Sent).Count; }
+
+        // Handed over now: listed as sent, so the phone never shows it waiting
+        static void MarkSent(AgentSession s, string text, QueueItem q = null)
+        {
+            if (q == null) { q = new QueueItem { Text = text }; s.Queue.Add(q); }
+            q.SentUtc = DateTime.UtcNow;
+            Prune(s);
         }
 
         // Phone: {queue:{session:<handle>, text}}. A Stop held for the phone takes it at once;
@@ -785,12 +828,13 @@ namespace AgentBridge
                 if (held != null && held.Hold.Answer(t))
                 {
                     finished.Remove(held);
+                    MarkSent(s, t);
                     ContinueFromPhone(s, Lang.T("Perintah dari HP"));
                     Say("delivered", string.Format(Lang.T("Perintah dari HP ke {0}"), s.Project), Fmt.Visible(Fmt.OneLine(t, 120)), s);
                     return;
                 }
                 Prune(s);
-                if (s.Queue.Count >= QueueMax) return;
+                if (Pending(s) >= QueueMax) return;
                 s.Queue.Add(new QueueItem { Text = t });
                 Say("queued", string.Format(Lang.T("Antrean {0}"), s.Project), Fmt.Visible(Fmt.OneLine(t, 120)), s);
             });
@@ -799,22 +843,50 @@ namespace AgentBridge
         // Phone {queue_cancel:<item id>}, or the island's x
         public void QueueCancel(int id)
         {
-            Locked(delegate { foreach (var s in sessions.Values) s.Queue.RemoveAll(q => q.Id == id); });
+            // A sent one is gone already: nothing to take back
+            Locked(delegate { foreach (var s in sessions.Values) s.Queue.RemoveAll(q => q.Id == id && !q.Sent); });
         }
 
-        // Hub thread, at Stop: pops the first live command, null when none
+        // Hub thread, at Stop: the first live command, now marked sent; null when none.
+        // Published at once: the Stop event that follows may be skipped or late.
         public string TakeQueued(string sessionId)
         {
-            lock (Sync)
+            string text = null;
+            Locked(delegate
             {
                 AgentSession s;
-                if (sessionId == null || !sessions.TryGetValue(sessionId, out s) || !QueueOn() || !s.TakesCommands) return null;
+                if (sessionId == null || !sessions.TryGetValue(sessionId, out s) || !QueueOn() || !s.TakesCommands) return;
                 Prune(s);
-                if (s.Queue.Count == 0) return null;
-                var q = s.Queue[0];
-                s.Queue.RemoveAt(0);
-                return q.Text;
+                var q = s.Queue.Find(x => !x.Sent);
+                if (q == null) return;
+                MarkSent(s, q.Text, q);
+                text = q.Text;
+            });
+            return text;
+        }
+
+        // Phone {chat:{session, after}} (protocol 5): the session's conversation from its Claude Code
+        // transcript, read-only. Off, unknown, not Claude, or no local transcript: no items.
+        public Func<bool> ChatOn = () => true;
+
+        public Dictionary<string, object> Chat(int handle, long after)
+        {
+            var o = new Dictionary<string, object> { { "session", handle } };
+            if (!ChatOn()) { o["items"] = new List<object>(); o["more"] = false; o["off"] = true; return o; }
+            string path = null;
+            lock (Sync)
+            {
+                foreach (var x in sessions.Values)
+                    if (x.Handle == handle && x.State != AgentState.Ended && x.Agent == "claude") path = x.Transcript;
             }
+            bool more = false, reset = false;
+            var items = new List<object>();
+            if (SessionStore.LocalFile(path))
+                foreach (var it in AgentChat.Read(path, after, out more, out reset)) items.Add(it.ToJson());
+            o["items"] = items;
+            o["more"] = more;
+            if (reset) o["reset"] = true;
+            return o;
         }
 
         public void HoldOver(StopHold h)
@@ -1020,20 +1092,31 @@ namespace AgentBridge
                 foreach (var kv in s.Similar)
                     if (kv.Value > now) sim.Add(new Dictionary<string, object> { { "label", AgentBridge.Similar.Label(kv.Key) }, { "until", Fmt.UnixMs(kv.Value) } });
                 var queue = new List<object>();
+                var cut = now.AddMinutes(-QueueExpireMinutes);
                 foreach (var q in s.Queue)
-                    if (q.AtUtc > now.AddMinutes(-QueueExpireMinutes)) queue.Add(new Dictionary<string, object> { { "id", q.Id }, { "text", q.Text }, { "at", Fmt.UnixMs(q.AtUtc) } });
-                ss.Add(new Dictionary<string, object> {
+                {
+                    if (q.Sent ? q.SentUtc <= cut : q.AtUtc <= cut) continue;
+                    var qo = new Dictionary<string, object> { { "id", q.Id }, { "text", q.Text }, { "at", Fmt.UnixMs(q.AtUtc) }, { "state", q.Sent ? "sent" : "queued" } };
+                    if (q.Sent) qo["sentAt"] = Fmt.UnixMs(q.SentUtc);
+                    queue.Add(qo);
+                }
+                var so = new Dictionary<string, object> {
                     // Restored, no hook yet: "idle"; a queued command waits for the next Stop
                     { "project", s.Project }, { "state", s.Idle ? "idle" : s.State.ToString().ToLowerInvariant() },
                     { "activity", s.Idle ? Lang.T("diam — dikirim saat sesi dipakai lagi") : Fmt.OneLine(s.Activity, 160) }, { "similar", sim },
-                    { "id", s.Handle }, { "agent", AgentKinds.Tag(s.Agent) }, { "commands", s.TakesCommands }, { "queue", queue } });
+                    { "id", s.Handle }, { "agent", AgentKinds.Tag(s.Agent) }, { "commands", s.TakesCommands }, { "queue", queue } };
+                // Protocol 5: what a queued command waits for
+                var held = finished.Find(d => d.SessionId == s.Id && d.Holding);
+                if (held != null) { so["wait"] = "held"; so["waitUntil"] = Fmt.UnixMs(held.Hold.UntilUtc); }
+                else if (s.State == AgentState.Done || s.State == AgentState.Ready) so["wait"] = "idle";
+                ss.Add(so);
             }
             var fin = new List<object>();
             foreach (var d in finished)
                 fin.Add(new Dictionary<string, object> {
                     { "id", d.Id }, { "agent", d.Agent }, { "project", d.Project }, { "summary", d.Summary }, { "secs", d.Seconds }, { "failed", d.Failed },
                     { "at", Fmt.UnixMs(d.AtUtc) }, { "hold", d.Holding }, { "until", d.Holding ? Fmt.UnixMs(d.Hold.UntilUtc) : 0L } });
-            return Json.Encode(new Dictionary<string, object> { { "pv", AgentAsk.Protocol }, { "approvals", list }, { "sessions", ss }, { "finished", fin }, { "queueOn", QueueOn() } });
+            return Json.Encode(new Dictionary<string, object> { { "pv", AgentAsk.Protocol }, { "approvals", list }, { "sessions", ss }, { "finished", fin }, { "queueOn", QueueOn() }, { "replyOn", ReplyOn() }, { "chatOn", ChatOn() } });
         }
     }
 }

@@ -34,7 +34,9 @@ type Settings struct {
 	// Commands queued from the phone go to Claude Code at its next Stop
 	QueueOn bool `json:"queueOn"`
 	// Claude Code sessions that started before this app: transcript tails, read-only, local
-	Discover bool   `json:"discover"`
+	Discover bool `json:"discover"`
+	// Phone chat page: the session transcript, read-only, sent sealed (protocol 5)
+	ChatOn   bool   `json:"chatOn"`
 	RelayOn  bool   `json:"relayOn"`
 	RelayURL string `json:"relayUrl"`
 	// Also listen on the local Wi-Fi (LAN). Off by default when a team relay is built in.
@@ -65,7 +67,7 @@ func TestMode() bool { return os.Getenv("AGENT_BRIDGE_HOME") != "" }
 func file() string { return filepath.Join(Dir(), "config.json") }
 
 func defaults() Settings {
-	s := Settings{Wait: 110, HoldAsks: true, ReplyWait: 600, QueueOn: true, Discover: true, LanOn: true}
+	s := Settings{Wait: 110, HoldAsks: true, ReplyWait: 600, QueueOn: true, Discover: true, ChatOn: true, LanOn: true}
 	// Team build: relay on and prefilled, relay only
 	if Baked() {
 		s.RelayOn, s.RelayURL, s.LanOn = true, BakedRelayURL, false

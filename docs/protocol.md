@@ -46,16 +46,16 @@ agentbridge://pair?[a=<ip:port>[,<ip:port>...]&]c=<CODE>[&r=<urlencoded relay ba
 |---|---|---|
 | `/phone/pair` | `{"device":"Pixel 9"}` | `{"ok":true,"pc":"<hostname>"[,"r":"<relay base>"]}` |
 | `/phone/events` | `{"since":<v or -1>}` long poll, up to 25 s | `{"v":<int>,"s":<state>,"o":[] [,"r":"<relay base>"]}` |
-| `/phone/decide` | see below | `{"ok":true}` |
+| `/phone/decide` | see below | `{"ok":true}` (`{"ok":true,"chat":{…}}` for `chat`, pv 5) |
 | `/phone/push` | anything (battery, clip…) | `{"ok":true}` (ignored) |
 | `/phone/put`, `/phone/get` | — | `{"ok":false}` (no file transfer) |
 
 Body caps: 64 KB (`/phone/push` 256 KB, `/phone/put` 1 MB). Unknown path: 404.
 
-### State `s` (protocol `pv: 4`)
+### State `s` (protocol `pv: 5`)
 
 ```json
-{"pv":4,"queueOn":true,
+{"pv":5,"queueOn":true,"replyOn":false,"chatOn":true,
  "approvals":[{"id":7,"agent":"Claude|Codex|Gemini","project":"web","tool":"Bash","key":"npm test",
    "note":"Run tests","detail":"npm test","flags":["jalan di latar"],"truncated":false,"cut":false,"risk":"",
    "kind":"permission|question|plan",
@@ -63,7 +63,8 @@ Body caps: 64 KB (`/phone/push` 256 KB, `/phone/put` 1 MB). Unknown path: 404.
    "plan":"…","planCut":false,
    "similar":"Bash: npm test …"}],
  "sessions":[{"project":"web","state":"ready|working|waiting|done","activity":"…","similar":[{"label":"…","until":<ms>}],
-   "id":12,"agent":"Claude","commands":true,"queue":[{"id":5,"text":"jalankan lint","at":<ms>}]}],
+   "id":12,"agent":"Claude","commands":true,"wait":"held|idle","waitUntil":<ms>,
+   "queue":[{"id":5,"text":"jalankan lint","at":<ms>,"state":"queued|sent","sentAt":<ms>}]}],
  "finished":[{"id":3,"agent":"Claude","project":"web","summary":"…","secs":45,"failed":false,"at":<ms>,"hold":true,"until":<ms>}]}
 ```
 
@@ -73,6 +74,17 @@ Body caps: 64 KB (`/phone/push` 256 KB, `/phone/put` 1 MB). Unknown path: 404.
 Protocol 4 adds `sessions[].id` (opaque int handle, stable for the session, not the agent's session id),
 `agent`, `commands` (true = this session takes commands: Claude Code only) and `queue` (oldest first),
 plus top-level `queueOn` (laptop setting "Terima perintah dari HP"). Phones on pv 3 ignore the new fields.
+
+Protocol 5 adds (older phones ignore them; a pv 5 phone hides the chat against a pv 4 laptop):
+
+- `sessions[].wait`: `"held"` = its Stop hook is held waiting for a phone reply until `waitUntil` (unix ms);
+  `"idle"` = done/ready/restored, nothing holds it: a queued command goes in only when the terminal is used
+  again (instant only with "Tunggu balasan dari HP" on). Absent while working or waiting for a permission.
+- `queue[].state`: `"queued"` or `"sent"` (handed to the agent, `sentAt` ms). Sent items stay listed 30 min after
+  `sentAt`, at most 10 per session; only queued ones count toward the limit of 5 and can be cancelled. A command
+  taken by a held Stop shows as sent at once. (A pv 4 phone shows sent items like queued ones.)
+- Top-level `replyOn` (Stop hold for phone replies; missing = false) and `chatOn` (conversation on the phone;
+  missing = true).
 
 ### `/phone/decide`
 
@@ -86,6 +98,7 @@ plus top-level `queueOn` (laptop setting "Terima perintah dari HP"). Phones on p
 | `{"done":3,"reply":"…"}` / `{"done":3,"dismiss":true}` | Finished turn with `hold:true`: continue the agent with the text (max 4000 chars), or let it stop. |
 | `{"queue":{"session":12,"text":"…"}}` | Command for session handle 12 (pv 4). See below. |
 | `{"queue_cancel":5}` | Remove queued item 5 before it is delivered. |
+| `{"chat":{"session":12,"after":-1}}` | pv 5: the session's conversation; answered in the reply, changes nothing. See below. |
 
 Booleans are JSON `true` (the strings `"True"`/`"true"` are also accepted).
 
@@ -110,7 +123,26 @@ going with that text as the next instruction.
   activity `Perintah dari HP`; the next item waits for the following Stop.
 - Item ids and session handles are positive ints, unique per laptop run.
 - The phone should confirm on the device (biometric/PIN, like approvals) before sending `queue`.
-- Every decide reply is `{"ok":true}` even when ignored; read the next state to see the result.
+- Every decide reply is `{"ok":true}` even when ignored; read the next state to see the result (except `chat`).
+
+### Session chat (pv 5)
+
+`{"chat":{"session":<handle>,"after":<seq or -1>}}` →
+`{"ok":true,"chat":{"session":<handle>,"items":[{"seq":n,"role":"user|assistant|tool|phone","text":"…","at":<ms>}],"more":false[,"reset":true][,"off":true]}}`
+
+- Read-only from the session's Claude Code transcript (jsonl) on the laptop: the last 256 KB (a first look,
+  `after` -1, with fewer than 20 items reads the last 1 MB once). Items with `seq > after`, newest 40, oldest first,
+  at most ~64 000 characters in all. `seq` = byte offset of the line + block index within the line (stable while the
+  file grows). The phone starts with `after:-1`, then sends its newest `seq`.
+- `more`: older items exist that are not listed (tail cut, or more than 40 new: the phone replaces its list).
+  `reset`: `after` is past the end (transcript shorter or replaced): items are from the start again.
+  `off`: setting "Tampilkan percakapan di HP" is off (items `[]`). `session` is echoed; ignore a mismatch.
+- Mapping: user text → `user`; assistant text blocks → `assistant` (4000 chars + `…`); `tool_use` → `tool`, one line
+  like `Bash · <first 60 chars of the command>…`, `Read · Main.cs`, `github · create_issue` (mcp); user lines that start
+  with `Stop hook feedback:` (queued commands and phone replies, `isMeta`) → `phone`, prefix removed. Skipped:
+  thinking, tool results, other meta lines, sidechains (subagents), compact summaries, slash-command/notice lines,
+  API error lines, malformed lines, the unfinished last line.
+- Codex/Gemini/unknown sessions, and transcripts not readable on the laptop (WSL/SSH): items `[]`.
 
 ## Relay
 

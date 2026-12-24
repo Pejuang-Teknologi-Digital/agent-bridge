@@ -1029,7 +1029,8 @@ namespace AgentBridge
             if (!locked) AddHit(allow, "allow", () => { if (plan) br.M.Answer(id, null); else br.M.Decide(id, "allow"); });
             if (!once) AddHit(always, "always", () => br.M.AllowAlways(id));
             if (!once && offer) AddHit(similar, "similar", () => br.M.AllowSimilar(id));
-            AddHit(deny, "deny", () => br.M.Decide(id, "deny"));
+            // Plan: optional feedback, sent as the reason to keep planning (as Tepi)
+            AddHit(deny, "deny", () => { if (plan) PlanFeedback(a); else br.M.Decide(id, "deny"); });
             AddHit(new RectangleF(14, y, term.Right - 14, 32), "term", () => br.M.Decide(id, null));
         }
 
@@ -1183,6 +1184,20 @@ namespace AgentBridge
         }
 
         KitPrompt askLine;
+
+        // "Keep planning": a small box for what to change; empty is fine
+        void PlanFeedback(Approval a)
+        {
+            int id = a.Id;
+            if (askLine != null && !askLine.IsDisposed) askLine.Close();
+            askLine = new KitPrompt(Lang.T("Apa yang perlu diubah? (boleh kosong)"), "", Lang.T("Lanjut rencanakan"), text => br.M.PlanFeedback(id, text));
+            askLine.Show();
+            var area = Screen.FromPoint(Cursor.Position).WorkingArea;
+            int x = Math.Max(area.X, Math.Min(area.Right - askLine.Width, Cursor.Position.X - askLine.Width / 2));
+            int y = Math.Max(area.Y, Math.Min(area.Bottom - askLine.Height, Cursor.Position.Y + 24));
+            askLine.Location = new Point(x, y);
+            askLine.Activate();
+        }
 
         // "Other": free text, replaces the pick in single-select
         void AskOther(Approval a)

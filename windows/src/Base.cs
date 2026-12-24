@@ -131,6 +131,8 @@ namespace AgentBridge
         public bool QueueOn { get { return Bool("queueOn", true); } set { Set("queueOn", value); } }
         // Claude Code sessions that started before this app: transcript tails, read-only, local
         public bool Discover { get { return Bool("discover", true); } set { Set("discover", value); } }
+        // Phone chat page: the session's transcript, read-only, sent sealed (protocol 5)
+        public bool ChatOn { get { return Bool("chatOn", true); } set { Set("chatOn", value); } }
         public bool RelayOn { get { return Bool("relayOn", Baked.Has); } set { Set("relayOn", value); } }
         public string RelayUrl { get { return Str("relayUrl", Baked.RelayUrl); } set { Set("relayUrl", value); } }
         // Windows island only: LAN listener for the phone (off by default when the team relay is baked in)

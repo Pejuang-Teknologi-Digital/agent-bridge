@@ -44,6 +44,8 @@ type Manager struct {
 	ReplyOn func() bool
 	// Command queue from the phone is enabled
 	QueueOn func() bool
+	// Phone chat page (protocol 5) is enabled; nil = on
+	ChatOn func() bool
 	// Changed fires after state changes (tray refresh); outside the lock
 	Changed func()
 	now     func() time.Time
@@ -642,17 +644,68 @@ func (m *Manager) continueFromPhone(s *Session, activity string) {
 const (
 	QueueMax     = 5
 	QueueExpires = 30 * time.Minute
+	// Sent items kept for the phone, newest
+	SentKeep = 10
 )
+
+// live: queued items 30 min after they were queued, sent ones 30 min after they went out.
+func (m *Manager) queueLive(q QueueItem, cut time.Time) bool {
+	if q.IsSent() {
+		return q.Sent.After(cut)
+	}
+	return q.At.After(cut)
+}
 
 func (m *Manager) pruneQueue(s *Session) {
 	cut := m.now().Add(-QueueExpires)
 	kept := s.Queue[:0:0]
+	sent := 0
 	for _, q := range s.Queue {
-		if q.At.After(cut) {
+		if m.queueLive(q, cut) {
 			kept = append(kept, q)
+			if q.IsSent() {
+				sent++
+			}
 		}
 	}
+	// Oldest sent ones go first
+	for i := 0; i < len(kept) && sent > SentKeep; {
+		if kept[i].IsSent() {
+			kept = append(kept[:i:i], kept[i+1:]...)
+			sent--
+			continue
+		}
+		i++
+	}
 	s.Queue = kept
+}
+
+func pending(s *Session) int {
+	n := 0
+	for _, q := range s.Queue {
+		if !q.IsSent() {
+			n++
+		}
+	}
+	return n
+}
+
+// Waiting returns the commands still queued (not the sent ones), oldest first.
+func (m *Manager) Waiting(handle int) []QueueItem {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []QueueItem{}
+	for _, s := range m.sessions {
+		if s.Handle == handle {
+			m.pruneQueue(s)
+			for _, q := range s.Queue {
+				if !q.IsSent() {
+					out = append(out, q)
+				}
+			}
+		}
+	}
+	return out
 }
 
 // PhoneQueue: /phone/decide {queue:{session:<handle>, text}}.
@@ -680,24 +733,28 @@ func (m *Manager) PhoneQueue(handle int, text string) {
 	for i, d := range m.finished {
 		if d.SessionID == s.ID && d.Hold != nil && d.Hold.Answer(t) {
 			m.finished = append(m.finished[:i:i], m.finished[i+1:]...)
+			// Listed as sent, so the phone sees it went in
+			now := m.now()
+			s.Queue = append(s.Queue, QueueItem{ID: int(queueIDs.Add(1)), Text: t, At: now, Sent: now})
+			m.pruneQueue(s)
 			m.continueFromPhone(s, "Perintah dari HP")
 			return
 		}
 	}
 	m.pruneQueue(s)
-	if len(s.Queue) >= QueueMax {
+	if pending(s) >= QueueMax {
 		return
 	}
 	s.Queue = append(s.Queue, QueueItem{ID: int(queueIDs.Add(1)), Text: t, At: m.now()})
 }
 
-// PhoneQueueCancel: /phone/decide {queue_cancel:<item id>}.
+// PhoneQueueCancel: /phone/decide {queue_cancel:<item id>}. A sent one is gone already: no-op.
 func (m *Manager) PhoneQueueCancel(id int) {
 	m.mu.Lock()
 	defer func() { m.publish(); m.mu.Unlock(); m.changed() }()
 	for _, s := range m.sessions {
 		for i, q := range s.Queue {
-			if q.ID == id {
+			if q.ID == id && !q.IsSent() {
 				s.Queue = append(s.Queue[:i:i], s.Queue[i+1:]...)
 				return
 			}
@@ -705,21 +762,70 @@ func (m *Manager) PhoneQueueCancel(id int) {
 	}
 }
 
-// TakeQueued pops the first live command for a session (hub goroutine, at Stop).
+// TakeQueued hands over the first live command for a session (hub goroutine, at Stop): marked
+// sent and published at once, so the phone never keeps showing it as waiting.
 func (m *Manager) TakeQueued(session string) string {
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	text := ""
+	defer func() {
+		if text != "" {
+			m.publish()
+		}
+		m.mu.Unlock()
+		if text != "" {
+			m.changed()
+		}
+	}()
 	s, ok := m.sessions[session]
-	if !ok || !m.QueueOn() {
+	if !ok || !m.QueueOn() || s.Agent != "claude" {
 		return ""
 	}
 	m.pruneQueue(s)
-	if len(s.Queue) == 0 {
-		return ""
+	for i := range s.Queue {
+		if !s.Queue[i].IsSent() {
+			s.Queue[i].Sent = m.now()
+			text = s.Queue[i].Text
+			m.pruneQueue(s)
+			return text
+		}
 	}
-	q := s.Queue[0]
-	s.Queue = s.Queue[1:]
-	return q.Text
+	return ""
+}
+
+// Chat: /phone/decide {chat:{session, after}} (protocol 5). The session's conversation from its
+// Claude Code transcript, read-only. Off, unknown, not Claude, or no local transcript: no items.
+func (m *Manager) Chat(handle int, after int64) *ojson.Object {
+	o := ojson.New("session", handle)
+	if m.ChatOn != nil && !m.ChatOn() {
+		o.Set("items", []any{})
+		o.Set("more", false)
+		o.Set("off", true)
+		return o
+	}
+	path := ""
+	m.mu.Lock()
+	for _, s := range m.sessions {
+		if s.Handle == handle && s.State != Ended && s.Agent == "claude" {
+			path = s.Transcript
+		}
+	}
+	m.mu.Unlock()
+	items := []any{}
+	more := false
+	if LocalTranscript(path) {
+		var list []ChatItem
+		var reset bool
+		list, more, reset = ReadChatReset(path, after)
+		if reset {
+			o.Set("reset", true)
+		}
+		for _, it := range list {
+			items = append(items, it.JSON())
+		}
+	}
+	o.Set("items", items)
+	o.Set("more", more)
+	return o
 }
 
 // HoldOver: the hub said the hold is over.
@@ -784,6 +890,16 @@ func (m *Manager) Tick() {
 }
 
 func unixMs(t time.Time) int64 { return t.UnixMilli() }
+
+// holding (under mu): the finished turn whose Stop is held for this session, or nil.
+func (m *Manager) holding(session string) *DoneTurn {
+	for _, d := range m.finished {
+		if d.SessionID == session && d.Holding() {
+			return d
+		}
+	}
+	return nil
+}
 
 // publish sends approvals, sessions and finished turns to the phone (under mu).
 func (m *Manager) publish() {
@@ -854,15 +970,29 @@ func (m *Manager) stateJSON() string {
 		o := ojson.New("project", s.Project, "state", state, "activity", activity, "similar", sim)
 		// Protocol 4: session handle, agent, command queue (Claude Code only can take commands)
 		queue := []any{}
+		cut := now.Add(-QueueExpires)
 		for _, q := range s.Queue {
-			if q.At.After(now.Add(-QueueExpires)) {
-				queue = append(queue, ojson.New("id", q.ID, "text", q.Text, "at", unixMs(q.At)))
+			if !m.queueLive(q, cut) {
+				continue
 			}
+			qo := ojson.New("id", q.ID, "text", q.Text, "at", unixMs(q.At), "state", "queued")
+			if q.IsSent() {
+				qo.Set("state", "sent")
+				qo.Set("sentAt", unixMs(q.Sent))
+			}
+			queue = append(queue, qo)
 		}
 		o.Set("id", s.Handle)
 		o.Set("agent", agents.Tag(s.Agent))
 		o.Set("commands", s.Agent == "claude")
 		o.Set("queue", queue)
+		// Protocol 5: what a queued command waits for
+		if d := m.holding(s.ID); d != nil {
+			o.Set("wait", "held")
+			o.Set("waitUntil", unixMs(d.Hold.Until))
+		} else if s.State == Done || s.State == Ready {
+			o.Set("wait", "idle")
+		}
 		ss = append(ss, o)
 	}
 	fin := []any{}
@@ -874,5 +1004,5 @@ func (m *Manager) stateJSON() string {
 		fin = append(fin, ojson.New("id", d.ID, "agent", d.Agent, "project", d.Project, "summary", d.Summary, "secs", d.Seconds, "failed", d.Failed,
 			"at", unixMs(d.At), "hold", d.Holding(), "until", until))
 	}
-	return ojson.String(ojson.New("pv", Protocol, "approvals", list, "sessions", ss, "finished", fin, "queueOn", m.QueueOn()))
+	return ojson.String(ojson.New("pv", Protocol, "approvals", list, "sessions", ss, "finished", fin, "queueOn", m.QueueOn(), "replyOn", m.ReplyOn(), "chatOn", m.ChatOn == nil || m.ChatOn()))
 }

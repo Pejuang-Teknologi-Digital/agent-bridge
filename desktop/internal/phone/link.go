@@ -70,8 +70,10 @@ type Link struct {
 	// Command queue: session handle + text; cancel by item id
 	OnQueue       func(session int, text string)
 	OnQueueCancel func(item int)
-	OnPaired      func(device string)
-	OnPush        func(req *ojson.Object)
+	// Protocol 5: {chat:{session, after}}, answered in the decide reply
+	OnChat   func(session int, after int64) *ojson.Object
+	OnPaired func(device string)
+	OnPush   func(req *ojson.Object)
 
 	srv *http.Server
 	ln  net.Listener
@@ -336,6 +338,23 @@ func (l *Link) Handle(method, path string, h map[string]string, body []byte) Ans
 		// Files are not part of agent-bridge
 		out = `{"ok":false}`
 	case "/phone/decide":
+		// Protocol 5: the session's conversation, read from its transcript (nothing changes)
+		if c := ojson.Obj(req, "chat"); c != nil {
+			session := int(ojson.Num(c, "session", 0))
+			after := int64(ojson.Num(c, "after", -1))
+			if after < -1 {
+				after = -1
+			}
+			var chat *ojson.Object
+			if l.OnChat != nil {
+				chat = l.OnChat(session, after)
+			}
+			if chat == nil {
+				chat = ojson.New("session", session, "items", []any{}, "more", false)
+			}
+			out = ojson.String(ojson.New("ok", true, "chat", chat))
+			break
+		}
 		l.decide(req)
 		out = `{"ok":true}`
 	default:

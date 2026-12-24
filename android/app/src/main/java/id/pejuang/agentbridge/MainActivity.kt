@@ -64,7 +64,7 @@ class MainActivity : Page() {
         rebuild()
     }
 
-    private fun stamp() = pc.run { "$paired$online$relayed$name" + asks.joinToString { "${it.id}" } + runs.joinToString { "${it.handle}${it.state}${it.activity}${it.queue.size}" } + done.joinToString { "${it.id}${it.waiting}" } }
+    private fun stamp() = pc.run { "$paired$online$relayed$name" + asks.joinToString { "${it.id}" } + runs.joinToString { "${it.handle}${it.state}${it.activity}${it.waiting.size}${it.wait}" } + done.joinToString { "${it.id}${it.waiting}" } }
 
     override fun build() {
         seen = stamp()
@@ -231,9 +231,9 @@ class MainActivity : Page() {
             for (r in pc.runs) {
                 val title = r.project.ifEmpty { r.agent }
                 val detail = listOf(if (r.project.isEmpty()) "" else r.agent, r.activity).filter { it.isNotEmpty() }.joinToString(" · ") +
-                    if (r.queue.isNotEmpty()) " · " + resources.getQuantityString(R.plurals.queue_n, r.queue.size, r.queue.size) else ""
+                    if (r.waiting.isNotEmpty()) " · " + resources.getQuantityString(R.plurals.queue_n, r.waiting.size, r.waiting.size) else ""
                 row(g, title, detail, chip(SessionPage.state(this, r.state), SessionPage.tone(r.state)), Icon.Code, key = "run.${r.handle}.${r.project}") {
-                    startActivity(Intent(this, SessionPage::class.java).putExtra(SessionPage.HANDLE, r.handle).putExtra(SessionPage.PROJECT, r.project))
+                    SessionPage.open(this, r.handle, r.project)
                 }
             }
         }

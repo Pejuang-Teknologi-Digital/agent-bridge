@@ -58,6 +58,8 @@ namespace AgentBridge
             { "HP harus di Wi-Fi yang sama", "Phone must be on the same Wi-Fi" },
             { "diam", "idle" }, { "diam — dikirim saat sesi dipakai lagi", "idle — sent when the session is used again" },
             { "Temukan sesi Claude yang sudah berjalan", "Find Claude sessions already running" },
+            { "Tampilkan percakapan di HP", "Show the conversation on the phone" },
+            { "Halaman sesi di HP memuat isi percakapan agen dari transkrip (hanya dibaca)", "The phone session page shows the agent conversation from its transcript (read only)" },
             { "Cari WSL", "Find WSL" }, { "Skrip SSH", "SSH script" }, { "Claude di WSL", "Claude in WSL" },
             // Settings (Tepi-style window)
             { "HP dan akun", "Phone & account" }, { "Agen coding", "Coding agents" }, { "Notifikasi", "Notifications" },
@@ -93,13 +95,13 @@ namespace AgentBridge
             { "Kode baru", "New code" }, { "Bridge belum jalan", "Bridge is not running" }, { "lewat relay, dari mana saja", "via relay, from anywhere" },
             { "Berlaku {0}:{1:00} · {2}", "Valid {0}:{1:00} · {2}" }, { "Berlaku {0}:{1:00}", "Valid {0}:{1:00}" },
             { "Buka app Agent Bridge di HP, ketuk Pasangkan, lalu pindai kode ini.", "Open Agent Bridge on your phone, tap Pair, then scan this code." },
-            { "Tampilan berbasis Tepi · MIT", "Look based on Tepi · MIT" },
+            
             // Island (Tepi-style)
             { " dtk", " s" }, { " jam ", " h " }, { "Menunggu izin", "Waiting for permission" }, { "Berhenti, ada galat · ", "Stopped with an error · " },
             { "Selesai · ", "Done · " }, { "Menunggu balasanmu", "Waiting for your reply" }, { " punya rencana", " has a plan" }, { " minta izin", " asks permission" },
             { "berisiko: ", "risky: " }, { "Terlalu panjang untuk island. Baca utuh di terminal.", "Too long for the island. Read it whole in the terminal." },
             { "Gulir untuk membaca {0} baris lagi.", "Scroll to read {0} more lines." }, { "Masih ada {0} baris lagi. Baca utuh di terminal.", "{0} more lines. Read it whole in the terminal." },
-            { "Lanjut rencanakan", "Keep planning" }, { "Sejenis", "Similar" }, { " bertanya", " asks" }, { "pilih beberapa", "pick several" },
+            { "Lanjut rencanakan", "Keep planning" }, { "Apa yang perlu diubah? (boleh kosong)", "What should change? (optional)" }, { "Sejenis", "Similar" }, { " bertanya", " asks" }, { "pilih beberapa", "pick several" },
             { "pilih satu", "pick one" }, { "Lainnya: ", "Other: " }, { "Jawab di terminal", "Answer in terminal" }, { "Jawaban lain", "Other answer" },
             { "Pakai", "Use" }, { "Server hook mati", "Hook server is down" }, { "Terhubung: ", "Connected: " }, { "Belum terhubung", "Not connected yet" },
             { "{0} antre", "{0} queued" }, { "bekerja · ", "working · " }, { "menunggu izin", "waiting for permission" }, { "selesai · ", "done · " },

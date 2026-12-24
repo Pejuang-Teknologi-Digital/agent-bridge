@@ -41,7 +41,7 @@ type Session struct {
 	Started, Last, TurnStarted time.Time
 	// Phone handle for this session (sessions[].id), never the agent's own id; restored sessions keep theirs
 	Handle int
-	// Commands from the phone waiting for this session's next Stop
+	// Commands from the phone, oldest first: waiting for this session's next Stop, or sent (kept a while for the phone)
 	Queue []QueueItem
 	// Claude Code transcript (hook transcript_path or found on disk), for liveness without hooks
 	Transcript string
@@ -67,7 +67,11 @@ type QueueItem struct {
 	ID   int
 	Text string
 	At   time.Time
+	// Handed to the agent (protocol 5: listed as "sent" for QueueExpires after this); zero = still queued
+	Sent time.Time
 }
+
+func (q QueueItem) IsSent() bool { return !q.Sent.IsZero() }
 
 var sessionHandles, queueIDs atomic.Int64
 

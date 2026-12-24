@@ -493,6 +493,7 @@ namespace AgentBridge
                 Row(Lang.T("Tunggu balasan dari HP saat agen selesai"), Lang.T("Agen menahan Stop dan menunggu perintah berikutnya dari HP"), Switch(br.C.ReplyOn, on => { br.SetReply(on); wait.Enabled = on; }), '\uE8BD'),
                 Row(Lang.T("Batas tunggu balasan"), "", wait, '\0'),
                 Tall(Row(Lang.T("Antrean perintah dari HP"), Lang.T("Perintah dari HP masuk antrean saat agen sibuk dan dikirim begitu agen siap lagi"), Switch(br.C.QueueOn, br.SetQueue), '\uE8FD')),
+                Tall(Row(Lang.T("Tampilkan percakapan di HP"), Lang.T("Halaman sesi di HP memuat isi percakapan agen dari transkrip (hanya dibaca)"), Switch(br.C.ChatOn, br.SetChat), '\uE8F2')),
                 Tall(Row(Lang.T("Izinkan sejenis"), Lang.T("Tombol \"Sejenis\" di kartu izin meloloskan perintah yang mirip selama 10 menit, di PC maupun HP"), null, Ink.IcoTimer)));
 
             Caption(Lang.T("Umum"));
@@ -816,7 +817,6 @@ namespace AgentBridge
                 float foot = Height - 58 * s;
                 using (var pen = new Pen(KitInk.Line, 1f)) g.DrawLine(pen, 20 * s, foot, Width - 20 * s, foot);
                 KitInk.Draw(g, App.Name + " " + App.Version, Ink.Text(12 * s), KitInk.Sub, new RectangleF(20 * s, foot + 8 * s, Width - 40 * s, 18 * s), ContentAlignment.MiddleLeft);
-                KitInk.Draw(g, Lang.T("Tampilan berbasis Tepi · MIT"), Ink.Small(11 * s), KitInk.Faint, new RectangleF(20 * s, foot + 27 * s, Width - 40 * s, 16 * s), ContentAlignment.MiddleLeft);
             }
         }
     }

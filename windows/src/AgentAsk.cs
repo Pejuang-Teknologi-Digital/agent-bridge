@@ -17,8 +17,9 @@ namespace AgentBridge
     // AskUserQuestion and ExitPlanMode: real answers, not allow/deny
     static class AgentAsk
     {
-        // Phone protocol: 2 = kind, questions, plan, answers; 3 = finished, reply, similar; 4 = session handles, command queue
-        public const int Protocol = 4;
+        // Phone protocol: 2 = kind, questions, plan, answers; 3 = finished, reply, similar; 4 = session handles, command queue;
+        // 5 = sessions[].wait/waitUntil, queue[].state/sentAt, decide {chat}
+        public const int Protocol = 5;
         // Plan text sent to the phone
         public const int PlanPhoneMax = 6 * 1024;
         // Free text answer, feedback

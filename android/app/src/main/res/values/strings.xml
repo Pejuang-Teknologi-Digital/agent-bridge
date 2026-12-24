@@ -79,7 +79,7 @@
     <string name="disconnect">Disconnect</string>
     <string name="pc_forget">Disconnect %1$s?</string>
     <string name="pc_forget_sub">Connecting again takes a new code from the laptop</string>
-    <string name="about">Agent Bridge %1$s · PT Pejuang Teknologi Digital · based on Tepi Android (MIT)</string>
+    <string name="about">Agent Bridge %1$s</string>
 
     <!-- Service -->
     <string name="link_channel">Connection</string>
@@ -114,6 +114,7 @@
     <string name="always_allow">Always allow in this session</string>
     <string name="always_note">Always allow: this exact request passes without asking until the session ends.</string>
     <string name="always_what">Always allow in this session: %1$s</string>
+    <string name="always_short">Always</string>
     <string name="ask_pick_any">Pick any</string>
     <string name="ask_pick_one">Pick one</string>
     <string name="ask_other">Other answer (optional)</string>
@@ -129,6 +130,10 @@
     <string name="plan_read">Read plan</string>
     <string name="island_collapse">Make small</string>
     <string name="island_all_options">All %1$d options…</string>
+    <plurals name="island_waiting_short">
+        <item quantity="one">Waiting</item>
+        <item quantity="other">%1$d waiting</item>
+    </plurals>
     <plurals name="island_waiting">
         <item quantity="one">%1$d agent waiting</item>
         <item quantity="other">%1$d agents waiting</item>
@@ -176,4 +181,20 @@
         <item quantity="one">%1$d command queued</item>
         <item quantity="other">%1$d commands queued</item>
     </plurals>
+
+    <!-- Session chat (protocol 5) -->
+    <string name="chat_hint">Message for the agent</string>
+    <string name="chat_working">Working · %1$s</string>
+    <string name="chat_terminal">Waiting at the terminal · %1$s</string>
+    <string name="chat_held">Waiting for a phone reply · %1$s</string>
+    <string name="chat_idle">Agent idle — commands go in once the terminal is used again</string>
+    <string name="chat_idle_hint">Turn on \"Wait for a reply from the phone\" on the PC to make it instant.</string>
+    <string name="chat_pending">waiting</string>
+    <string name="chat_sent">sent ✓</string>
+    <string name="chat_from_phone">from phone</string>
+    <string name="chat_empty">No messages yet</string>
+    <string name="chat_off">The conversation is hidden: \"Show the conversation on the phone\" is off on the PC.</string>
+    <string name="chat_old">Update agent-bridge on the laptop to see the conversation here.</string>
+    <string name="chat_more">Older messages are on the PC.</string>
+    <string name="chat_claude_only">Only Claude Code sessions show their conversation and take commands.</string>
 </resources>
