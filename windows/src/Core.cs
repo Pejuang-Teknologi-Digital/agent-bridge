@@ -18,8 +18,20 @@ namespace AgentBridge
     class AgentSession
     {
         static int nextHandle;
-        // Phone handle (sessions[].id): opaque, stable for the session, never the agent's own id
-        public readonly int Handle = Interlocked.Increment(ref nextHandle);
+        // Phone handle (sessions[].id): opaque, stable for the session, never the agent's own id;
+        // restored sessions keep theirs (sessions.json)
+        public int Handle = Interlocked.Increment(ref nextHandle);
+        // New handles start above every restored one
+        public static void Reserve(int handle)
+        {
+            int cur;
+            while ((cur = Volatile.Read(ref nextHandle)) < handle && Interlocked.CompareExchange(ref nextHandle, handle, cur) != cur) { }
+        }
+        // Claude Code transcript (hook transcript_path or found on disk), for liveness without hooks
+        public string Transcript = "";
+        // Restored or found at start, no hook since: "idle" on the phone, "diam" here
+        public bool Dormant;
+        public bool Idle { get { return Dormant && State == AgentState.Ready; } }
         public string Id = "", Project = "", Cwd = "", Profile = "", Agent = "claude";
         public AgentState State;
         public string Tool = "", Activity = "", LastMessage = "";
@@ -203,7 +215,7 @@ namespace AgentBridge
         readonly List<AgentDone> finished = new List<AgentDone>();
         readonly List<Note> notes = new List<Note>();
         public IPhoneSink Phone;
-        public Func<bool> ReplyOn = () => false, QueueOn = () => true;
+        public Func<bool> ReplyOn = () => false, QueueOn = () => true, DonePhone = () => true;
         // After state changes, outside the lock (any thread)
         public event Action Changed;
         public event Action<Note> Noted;
@@ -253,6 +265,7 @@ namespace AgentBridge
                 finally
                 {
                     Publish();
+                    SaveSoon();
                     out_ = new List<Note>(notes);
                     notes.Clear();
                 }
@@ -280,8 +293,12 @@ namespace AgentBridge
                 string name = Tools.LastPart(cwd);
                 s.Project = name.Length > 0 ? name : cwd;
             }
-            string profile = Tools.ProfileOf(Json.Str(ev.Data, "transcript_path"));
+            string transcript = Json.Str(ev.Data, "transcript_path");
+            string profile = Tools.ProfileOf(transcript);
             if (profile.Length > 0 || s.Profile.Length == 0) s.Profile = profile;
+            if (SessionStore.LocalFile(transcript)) s.Transcript = transcript;
+            // A hook: live again
+            s.Dormant = false;
             s.Agent = ev.Agent;
             if (ev.Agent != "claude") s.Profile = AgentKinds.Tag(ev.Agent);
             s.LastUtc = DateTime.UtcNow;
@@ -382,6 +399,8 @@ namespace AgentBridge
                     s.Similar.Clear();
                     s.Queue.Clear();
                     s.State = AgentState.Ended;
+                    // Not stored, and never found again on disk
+                    endedIds[s.Id] = DateTime.UtcNow;
                     break;
             }
             // Any hold or approval nobody took goes back to the agent
@@ -661,7 +680,7 @@ namespace AgentBridge
             int secs = Math.Max(0, (int)(DateTime.UtcNow - start).TotalSeconds);
             bool chained = s.PhoneChain;
             s.PhoneChain = false;
-            if (Phone == null || !Phone.IsPaired || !AgentReply.ShouldNotify(secs, chained))
+            if (Phone == null || !Phone.IsPaired || !DonePhone() || !AgentReply.ShouldNotify(secs, chained))
             {
                 if (hold != null) hold.Answer(null);
                 return;
@@ -843,10 +862,124 @@ namespace AgentBridge
                     if (s.State == AgentState.Working && (now - s.LastUtc).TotalMinutes > 15) s.State = AgentState.Ready;
                     bool idle = s.Agent != "claude" && (s.State == AgentState.Ready || s.State == AgentState.Done) && (now - s.LastUtc).TotalMinutes > 30;
                     if (idle || (s.State == AgentState.Ended && (now - s.LastUtc).TotalMinutes > 3) || (now - s.LastUtc).TotalHours > 6) { sessions.Remove(id); continue; }
+                    // Restored, no hook since: the transcript tells if it still runs
+                    if (s.Dormant)
+                    {
+                        var last = s.LastUtc;
+                        var life = SessionStore.Check(s.Transcript, ref last);
+                        s.LastUtc = last;
+                        if (life == SessionStore.Life.Gone || (now - s.LastUtc).TotalHours > SessionStore.KeepHours) { sessions.Remove(id); continue; }
+                    }
                     Prune(s);
                 }
                 TrimFinished();
             });
+        }
+
+        // sessions.json: the list survives a restart. Never approvals, holds, queue, prompts or tokens.
+
+        // null: nothing stored (tests that do not ask for it)
+        public string StorePath;
+        // Claude profile folders (~/.claude, ~/.claude-*) for discovery
+        public Func<List<string>> Profiles = () => new List<string>();
+        readonly Dictionary<string, DateTime> endedIds = new Dictionary<string, DateTime>();
+        readonly object storeLock = new object();
+        Timer saveTimer;
+        bool savePending;
+        string storedJson;
+
+        // Before the hub starts. discover: also Claude Code sessions that started before this app
+        public void Restore(bool discover)
+        {
+            if (StorePath == null) return;
+            Locked(delegate
+            {
+                var list = SessionStore.Load(StorePath, DateTime.UtcNow, endedIds);
+                int max = 0;
+                foreach (var r in list) max = Math.Max(max, r.Handle);
+                AgentSession.Reserve(max);
+                foreach (var r in list) Adopt(r, true);
+            });
+            if (discover) Discover(false);
+        }
+
+        // Read-only scan of transcript tails; wait: on this thread (tests)
+        public void Discover(bool wait)
+        {
+            HashSet<string> skip;
+            lock (Sync)
+            {
+                skip = new HashSet<string>(sessions.Keys);
+                foreach (var id in endedIds.Keys) skip.Add(id);
+            }
+            WaitCallback scan = delegate
+            {
+                List<SessionRecord> found;
+                try { found = SessionStore.Discover(Profiles(), DateTime.UtcNow, skip); }
+                catch (Exception ex) { Log.Write("discover: " + ex.Message); return; }
+                if (found.Count > 0) Locked(delegate { foreach (var r in found) Adopt(r, false); });
+            };
+            if (wait) scan(null);
+            else ThreadPool.QueueUserWorkItem(scan);
+        }
+
+        bool Adopt(SessionRecord r, bool keepHandle)
+        {
+            if (sessions.ContainsKey(r.Id) || endedIds.ContainsKey(r.Id)) return false;
+            var s = new AgentSession
+            {
+                Id = r.Id, Agent = r.Agent, Cwd = r.Cwd, Project = r.Project, Profile = r.Profile, Transcript = r.Transcript, Activity = r.Activity,
+                StartedUtc = r.StartedUtc, LastUtc = r.LastUtc, State = AgentState.Ready, Dormant = true
+            };
+            if (keepHandle && r.Handle > 0)
+            {
+                bool taken = false;
+                foreach (var x in sessions.Values) taken |= x.Handle == r.Handle;
+                if (!taken) s.Handle = r.Handle;
+            }
+            sessions[r.Id] = s;
+            return true;
+        }
+
+        // Under Sync
+        string SessionsJsonCore()
+        {
+            var now = DateTime.UtcNow;
+            foreach (var id in new List<string>(endedIds.Keys)) if (endedIds[id] <= now.AddHours(-SessionStore.KeepHours)) endedIds.Remove(id);
+            var ordered = new List<AgentSession>(sessions.Values);
+            ordered.Sort((x, y) => y.LastUtc.CompareTo(x.LastUtc));
+            var list = new List<SessionRecord>();
+            foreach (var s in ordered)
+                if (s.State != AgentState.Ended && s.Id.Length > 0)
+                    list.Add(new SessionRecord { Agent = s.Agent, Id = s.Id, Cwd = s.Cwd, Project = s.Project, Profile = s.Profile, Transcript = s.Transcript,
+                        Activity = s.Dormant ? s.Activity : SessionStore.SafeActivity(s.Tool, s.Activity), LastUtc = s.LastUtc, StartedUtc = s.StartedUtc, Handle = s.Handle });
+            return SessionStore.Encode(list, endedIds);
+        }
+
+        // Under Sync: one write ~1 s after the first change
+        void SaveSoon()
+        {
+            if (StorePath == null || savePending) return;
+            savePending = true;
+            if (saveTimer == null) saveTimer = new Timer(delegate { SaveNow(); }, null, Timeout.Infinite, Timeout.Infinite);
+            saveTimer.Change(1000, Timeout.Infinite);
+        }
+
+        // Timer, and at exit
+        public void SaveNow()
+        {
+            if (StorePath == null) return;
+            lock (storeLock)
+            {
+                string json;
+                lock (Sync)
+                {
+                    savePending = false;
+                    json = SessionsJsonCore();
+                }
+                if (json == storedJson) return;
+                if (SessionStore.Save(StorePath, json)) storedJson = json;
+            }
         }
 
         // Republish (pairing, settings)
@@ -890,7 +1023,9 @@ namespace AgentBridge
                 foreach (var q in s.Queue)
                     if (q.AtUtc > now.AddMinutes(-QueueExpireMinutes)) queue.Add(new Dictionary<string, object> { { "id", q.Id }, { "text", q.Text }, { "at", Fmt.UnixMs(q.AtUtc) } });
                 ss.Add(new Dictionary<string, object> {
-                    { "project", s.Project }, { "state", s.State.ToString().ToLowerInvariant() }, { "activity", Fmt.OneLine(s.Activity, 160) }, { "similar", sim },
+                    // Restored, no hook yet: "idle"; a queued command waits for the next Stop
+                    { "project", s.Project }, { "state", s.Idle ? "idle" : s.State.ToString().ToLowerInvariant() },
+                    { "activity", s.Idle ? Lang.T("diam — dikirim saat sesi dipakai lagi") : Fmt.OneLine(s.Activity, 160) }, { "similar", sim },
                     { "id", s.Handle }, { "agent", AgentKinds.Tag(s.Agent) }, { "commands", s.TakesCommands }, { "queue", queue } });
             }
             var fin = new List<object>();

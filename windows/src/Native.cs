@@ -8,7 +8,7 @@ namespace AgentBridge
     {
         public const int WS_POPUP = unchecked((int)0x80000000);
         public const int WS_EX_LAYERED = 0x80000, WS_EX_TOOLWINDOW = 0x80, WS_EX_NOACTIVATE = 0x8000000, WS_EX_TOPMOST = 0x8;
-        public const int WM_MOUSEACTIVATE = 0x21, MA_NOACTIVATE = 3;
+        public const int WM_MOUSEACTIVATE = 0x21, MA_NOACTIVATE = 3, WM_DPICHANGED = 0x02E0;
         public const int ULW_ALPHA = 2, SW_HIDE = 0, SW_SHOWNOACTIVATE = 4;
         public const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOACTIVATE = 0x10;
         public static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
@@ -70,6 +70,15 @@ namespace AgentBridge
         [DllImport("gdi32.dll")] public static extern IntPtr CreateDIBSection(IntPtr hdc, ref BITMAPINFOHEADER bmi, uint usage, out IntPtr bits, IntPtr section, uint offset);
         [DllImport("dwmapi.dll")] public static extern int DwmFlush();
         [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr w, string l);
+
+        // Windows 11 rounded window corners
+        public static void RoundCorners(IntPtr hwnd)
+        {
+            int round = 2;
+            try { DwmSetWindowAttribute(hwnd, 33, ref round, 4); } catch (Exception) { }
+        }
 
         public static void DarkFrame(IntPtr hwnd, bool dark)
         {

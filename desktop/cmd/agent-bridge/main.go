@@ -37,7 +37,7 @@ func main() {
 	}
 	// Opened by hand and no phone yet: straight to the QR. Login starts stay in the menu bar.
 	if !login && !a.Link.IsPaired() {
-		app.OpenPath(ui.URL() + "#pair")
+		app.OpenPage(ui.URL() + "#pair")
 	}
 	tray.Run(a, ui)
 	ui.Stop()

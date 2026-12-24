@@ -47,10 +47,20 @@ type Manager struct {
 	// Changed fires after state changes (tray refresh); outside the lock
 	Changed func()
 	now     func() time.Time
+
+	// sessions.json path; "" = nothing stored
+	StorePath string
+	// Claude profile folders (~/.claude, ~/.claude-*) for discovery
+	Profiles  func() []string
+	ended     map[string]time.Time
+	saveTimer *time.Timer
+	saveMu    sync.Mutex
+	stored    string
 }
 
 func NewManager(p Phone) *Manager {
-	return &Manager{sessions: map[string]*Session{}, phone: p, ReplyOn: func() bool { return false }, QueueOn: func() bool { return true }, now: time.Now}
+	return &Manager{sessions: map[string]*Session{}, phone: p, ReplyOn: func() bool { return false }, QueueOn: func() bool { return true }, now: time.Now,
+		Profiles: func() []string { return nil }, ended: map[string]time.Time{}}
 }
 
 // Attach wires a hub to this manager.
@@ -93,6 +103,11 @@ func (m *Manager) sessionFor(ev *HookEvent) *Session {
 			s.Project = cwd
 		}
 	}
+	if t := ojson.Str(ev.Data, "transcript_path"); LocalTranscript(t) {
+		s.Transcript = t
+	}
+	// A hook: live again
+	s.Dormant = false
 	s.Agent = ev.Agent
 	s.Last = m.now()
 	return s
@@ -198,6 +213,8 @@ func (m *Manager) onHookCore(ev *HookEvent) {
 		s.Similar = map[string]time.Time{}
 		s.Queue = nil
 		s.State = Ended
+		// Not stored, and never found again on disk
+		m.ended[s.ID] = now
 	}
 	// Any hold or approval nobody took goes back to the agent
 	if ev.Approval != nil && !m.isPending(ev.Approval) && !ev.Approval.Closed() {
@@ -750,6 +767,15 @@ func (m *Manager) Tick() {
 			delete(m.sessions, id)
 			continue
 		}
+		// Restored, no hook since: the transcript tells if it still runs
+		if s.Dormant {
+			var life Liveness
+			life, s.Last = CheckTranscript(s.Transcript, s.Last, now)
+			if life == Gone || now.Sub(s.Last) > KeepFor {
+				delete(m.sessions, id)
+				continue
+			}
+		}
 		m.pruneQueue(s)
 	}
 	m.trimFinished()
@@ -761,6 +787,7 @@ func unixMs(t time.Time) int64 { return t.UnixMilli() }
 
 // publish sends approvals, sessions and finished turns to the phone (under mu).
 func (m *Manager) publish() {
+	m.saveSoon()
 	if m.phone == nil {
 		return
 	}
@@ -819,7 +846,12 @@ func (m *Manager) stateJSON() string {
 				sim = append(sim, ojson.New("label", SimilarLabel(k), "until", unixMs(v)))
 			}
 		}
-		o := ojson.New("project", s.Project, "state", s.State.String(), "activity", textfmt.OneLine(s.Activity, 160), "similar", sim)
+		state, activity := s.State.String(), textfmt.OneLine(s.Activity, 160)
+		// Restored, no hook yet: a queued command waits for the next Stop
+		if s.Idle() {
+			state, activity = "idle", IdleNote
+		}
+		o := ojson.New("project", s.Project, "state", state, "activity", activity, "similar", sim)
 		// Protocol 4: session handle, agent, command queue (Claude Code only can take commands)
 		queue := []any{}
 		for _, q := range s.Queue {

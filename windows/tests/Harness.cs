@@ -38,7 +38,7 @@ namespace AgentBridge
             Directory.CreateDirectory(Path.Combine(root, "home"));
             Console.WriteLine("temp: " + root);
             Ok(Config.TestMode && Config.Dir.StartsWith(root) && Config.Home.StartsWith(root), "isolated dirs");
-            var steps = new Action[] { HookOutput, QueueAtStop, PhoneWire, ClaudeCoexist, CommandCoexist, RelayHeaders, PairLinks, RelayCli, BakedDefaults };
+            var steps = new Action[] { HookOutput, QueueAtStop, PhoneWire, ClaudeCoexist, CommandCoexist, RelayHeaders, PairLinks, RelayCli, BakedDefaults, Persist, SettingsPages, IslandViews };
             foreach (var s in steps)
             {
                 Console.WriteLine(s.Method.Name);
@@ -50,6 +50,12 @@ namespace AgentBridge
             Console.WriteLine(pass + " ok, " + fail + " failed");
             return fail == 0 ? 0 : 1;
         }
+
+        // Settings window pages, offscreen (tests\PrefsSmoke.cs)
+        static void SettingsPages() { PrefsSmoke.Run(Ok); }
+
+        // Island views, offscreen (tests\IslandSmoke.cs)
+        static void IslandViews() { IslandSmoke.Run(Ok); }
 
         // 1. Hook stdout JSON
         static void HookOutput()
@@ -473,6 +479,119 @@ namespace AgentBridge
             Secrets.Save(Secrets.Team, "tim-pejuang-01");
             Eq("tim-pejuang-01", Secrets.Load(Secrets.Team), "relay.team DPAPI round-trip");
             Ok(!File.ReadAllText(Path.Combine(Config.Dir, "relay.team")).Contains("pejuang"), "relay.team not plain text");
+        }
+
+        static HookEvent H(string name, string session, string agent = "claude", string extra = "")
+        {
+            return new HookEvent { Agent = agent, Name = name, SessionId = session, Data = Json.Parse(Ev(name, session, extra)) as Dictionary<string, object> };
+        }
+
+        static string TLine(string cwd, string sid) { return "{\"type\":\"assistant\",\"cwd\":" + Json.Encode(cwd) + ",\"sessionId\":\"" + sid + "\",\"message\":{\"content\":\"rahasia\"}}\n"; }
+
+        // 9. sessions.json: persist, restore as idle, expiry, liveness, discovery (fake profile only)
+        static void Persist()
+        {
+            string store = Path.Combine(Config.Dir, "sessions.json");
+            string prof = Path.Combine(root, "persist-home", ".claude");
+            string proj = Path.Combine(prof, "projects", "C--proj-demo");
+            string t1 = Path.Combine(proj, "s1.jsonl");
+            Write(t1, TLine(@"C:\proj\demo", "s1"));
+            Func<List<string>> profiles = () => new List<string> { prof };
+
+            var m1 = new Manager { StorePath = store, Profiles = profiles };
+            m1.OnHook(H("UserPromptSubmit", "s1", "claude", ",\"transcript_path\":" + Json.Encode(t1)));
+            m1.OnHook(H("PreToolUse", "s1", "claude", ",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"git status\"}"));
+            m1.OnHook(H("SessionStart", "s2"));
+            m1.OnHook(H("SessionEnd", "s2"));
+            m1.OnHook(H("UserPromptSubmit", "c1", "codex"));
+            var s1 = m1.Sessions.Find(x => x.Id == "s1");
+            m1.PhoneQueue(s1.Handle, "perintah rahasia");
+            Ok(!File.Exists(store), "not written at once (debounced)");
+            Thread.Sleep(1600);
+            Ok(File.Exists(store), "written ~1 s after the change");
+            string text = File.ReadAllText(store);
+            var root_ = Json.Parse(text) as Dictionary<string, object>;
+            Eq(1, (int)Json.Num(root_, "v", 0), "format v1");
+            var ids = new List<string>();
+            foreach (var x in Json.Arr(root_, "sessions")) ids.Add(Json.Str(x, "id"));
+            Ok(ids.Contains("s1") && ids.Contains("c1") && !ids.Contains("s2"), "live sessions stored, ended not: " + string.Join(",", ids.ToArray()));
+            Ok(Json.Arr(root_, "ended").Length == 1 && Json.Str(Json.Arr(root_, "ended")[0], "id") == "s2", "ended tombstone");
+            var r1 = Array.Find(Json.Arr(root_, "sessions"), x => Json.Str(x, "id") == "s1");
+            Eq(t1, Json.Str(r1, "transcript"), "transcript path stored");
+            Eq("demo", Json.Str(r1, "project"), "project stored");
+            Eq(@"C:\proj\demo", Json.Str(r1, "cwd"), "cwd stored");
+            Eq(s1.Handle, (int)Json.Num(r1, "handle", 0), "handle stored");
+            Ok(Json.Num(r1, "last", 0) > 0 && Json.Num(r1, "started", 0) > 0, "times stored");
+            Eq("Bash", Json.Str(r1, "activity"), "shell command not stored, tool name only");
+            Ok(!text.Contains("git status"), "no command text in file");
+            Ok(!text.Contains("perintah rahasia") && !text.Contains("hookToken") && !text.Contains("approval"), "no queue, token or approvals in file");
+            m1.SaveNow();
+            Eq(text, File.ReadAllText(store), "exit save: same snapshot");
+
+            // Restart: restored as idle with the same handle
+            var m2 = new Manager { StorePath = store, Profiles = profiles };
+            m2.Restore(false);
+            var r = m2.Sessions.Find(x => x.Id == "s1");
+            Ok(r != null && r.Dormant && r.Idle && r.State == AgentState.Ready, "s1 restored idle");
+            Ok(r != null && r.Handle == s1.Handle && r.Transcript == t1 && r.Project == "demo", "s1 keeps handle, transcript, project");
+            Ok(m2.Sessions.Find(x => x.Id == "s2") == null, "ended not restored");
+            Eq(0, m2.QueueOf(r).Count, "queue not restored");
+            var st = Json.Parse(m2.StateJson()) as Dictionary<string, object>;
+            var ps = Array.Find(Json.Arr(st, "sessions"), x => Json.Str(x, "project") == "demo");
+            Eq("idle", Json.Str(ps, "state"), "phone state idle");
+            Eq(Lang.T("diam — dikirim saat sesi dipakai lagi"), Json.Str(ps, "activity"), "phone activity hint");
+            Ok(Json.True(ps, "commands"), "restored claude takes commands");
+            // Command to a restored session: queued, taken at its next Stop
+            m2.PhoneQueue(r.Handle, "lanjutkan");
+            Eq(1, m2.QueueOf(r).Count, "queued for restored session");
+            Eq("lanjutkan", m2.TakeQueued("s1"), "taken at next Stop");
+            // New session gets a handle above restored ones
+            m2.OnHook(H("SessionStart", "s3"));
+            Ok(m2.Sessions.Find(x => x.Id == "s3").Handle > s1.Handle, "new handle above restored");
+            // A hook makes it live again
+            m2.OnHook(H("UserPromptSubmit", "s1"));
+            Ok(!r.Dormant && r.State == AgentState.Working, "hook wakes restored session");
+
+            // Liveness: transcript write bumps last seen, deletion drops
+            var m3 = new Manager { StorePath = store, Profiles = profiles };
+            m3.Restore(false);
+            var d = m3.Sessions.Find(x => x.Id == "s1");
+            d.LastUtc = DateTime.UtcNow.AddMinutes(-90);
+            File.SetLastWriteTimeUtc(t1, DateTime.UtcNow.AddSeconds(-2));
+            m3.Tick();
+            Ok((DateTime.UtcNow - d.LastUtc).TotalSeconds < 30, "transcript write bumps last seen");
+            File.Delete(t1);
+            m3.Tick();
+            Ok(m3.Sessions.Find(x => x.Id == "s1") == null, "transcript gone: dropped");
+            // Expiry: idle over 2 h
+            var c = m3.Sessions.Find(x => x.Id == "c1");
+            Ok(c != null && c.Idle, "codex restored idle");
+            c.LastUtc = DateTime.UtcNow.AddHours(-2.2);
+            m3.Tick();
+            Ok(m3.Sessions.Find(x => x.Id == "c1") == null, "idle over 2 h dropped");
+            // Expiry on load
+            File.WriteAllText(store, "{\"v\":1,\"sessions\":[{\"agent\":\"claude\",\"id\":\"old\",\"last\":" + SessionStore.Ms(DateTime.UtcNow.AddHours(-3)) + "},{\"agent\":\"claude\",\"id\":\"new\",\"last\":" + SessionStore.Ms(DateTime.UtcNow.AddMinutes(-30)) + "}],\"ended\":[{\"id\":\"s2\",\"at\":" + SessionStore.Ms(DateTime.UtcNow) + "}]}");
+            var m4 = new Manager { StorePath = store, Profiles = profiles };
+            m4.Restore(false);
+            Ok(m4.Sessions.Find(x => x.Id == "old") == null && m4.Sessions.Find(x => x.Id == "new") != null, "older than 2 h not restored");
+
+            // Discovery: fresh transcript found, ended and old ones not
+            Write(Path.Combine(proj, "s9.jsonl"), TLine(@"C:\proj\found", "s9"));
+            Write(Path.Combine(proj, "s2.jsonl"), TLine(@"C:\proj\demo", "s2"));
+            string old = Path.Combine(proj, "s8.jsonl");
+            Write(old, TLine(@"C:\proj\old", "s8"));
+            File.SetLastWriteTimeUtc(old, DateTime.UtcNow.AddMinutes(-40));
+            m4.Discover(true);
+            var f = m4.Sessions.Find(x => x.Id == "s9");
+            Ok(f != null && f.Idle && f.Project == "found" && f.Cwd == @"C:\proj\found" && f.Agent == "claude", "fresh transcript found as idle");
+            Ok(m4.Sessions.Find(x => x.Id == "s2") == null, "ended session not found again");
+            Ok(m4.Sessions.Find(x => x.Id == "s8") == null, "transcript older than 30 min skipped");
+            Ok(f != null && f.Activity.IndexOf("rahasia") < 0, "no transcript content kept");
+            // No store path: nothing written
+            var m5 = new Manager();
+            m5.OnHook(H("SessionStart", "x1"));
+            m5.SaveNow();
+            Ok(true, "no store path: no-op");
         }
     }
 }

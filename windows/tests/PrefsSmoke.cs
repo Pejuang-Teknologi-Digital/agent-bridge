@@ -1,0 +1,133 @@
+// Settings window smoke test: builds every page offscreen (never shown) at 100-200 % scale,
+// both themes, and checks the layout: column centred, nothing overlapping, no clipped text.
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Threading;
+using System.Windows.Forms;
+
+namespace AgentBridge
+{
+    static class PrefsSmoke
+    {
+        public static void Run(Action<bool, string> ok)
+        {
+            Exception err = null;
+            var t = new Thread(() =>
+            {
+                try { Body(ok); }
+                catch (Exception ex) { err = ex; }
+            });
+            t.SetApartmentState(ApartmentState.STA);
+            t.Start();
+            t.Join();
+            if (err != null) ok(false, "settings: exception " + err);
+        }
+
+        static void Body(Action<bool, string> ok)
+        {
+            Ink.Init();
+            var br = new Bridge();
+            // Dark at every scale, default and minimum width; then light, then English
+            foreach (string pass in new[] { "dark", "light", "en" })
+            {
+                Ink.Apply(pass == "light");
+                Lang.Use(pass == "en" ? "en" : "id");
+                using (var w = new Prefs(br, "akun", null, null))
+                {
+                    var handle = w.Handle;
+                    ok(handle != IntPtr.Zero && !w.Visible, "settings window built offscreen (" + pass + ")");
+                    foreach (float ui in pass == "dark" ? new[] { 1f, 1.25f, 1.5f, 2f } : new[] { 1f, 2f })
+                        foreach (float width in new[] { 980f, Prefs.MinW })
+                        {
+                            w.Ui = ui;
+                            w.MinimumSize = Size.Empty;
+                            w.ClientSize = new Size((int)(width * ui) - 16, (int)(700 * ui) - 39);
+                            var problems = new List<string>();
+                            foreach (var page in Prefs.Pages)
+                            {
+                                w.Open(page, false);
+                                foreach (var b in Check(w, ui)) problems.Add(page + ": " + b);
+                            }
+                            ok(problems.Count == 0, "settings " + pass + " @" + (int)(ui * 100) + "% " + width + " wide, 3 pages" +
+                                (problems.Count == 0 ? "" : ":\n         " + string.Join("\n         ", problems.ToArray())));
+                        }
+                }
+            }
+            Ink.Apply(false);
+            Lang.Use("id");
+        }
+
+        static List<string> Check(Prefs w, float s)
+        {
+            var bad = new List<string>();
+            var content = w.Content;
+            int cw = content.ClientSize.Width;
+            if (w.Column.Count < 4) bad.Add("only " + w.Column.Count + " items");
+            Control last = null;
+            foreach (var c in w.Column)
+            {
+                if (last != null && c.Top < last.Bottom) bad.Add("overlap: " + Name(c) + " under " + Name(last));
+                last = c;
+                int indent = c.Tag is int ? (int)c.Tag : 0;
+                int left = c.Left - indent, right = cw - c.Right;
+                if (Math.Abs(left - right) > 2 + indent) bad.Add("off centre: " + Name(c) + " " + left + "/" + right);
+                if (c.Left < 0 || c.Right > cw) bad.Add("outside column: " + Name(c));
+                var g = c as KitGroup;
+                if (g == null) continue;
+                int sum = 0;
+                foreach (Control r in g.Controls) sum += r.Height;
+                if (sum != g.Height) bad.Add("group height " + g.Height + " != rows " + sum);
+                foreach (Control r in g.Controls)
+                {
+                    var row = r as KitRow;
+                    if (row == null) continue;
+                    if (row.Width != g.Width) bad.Add("row width: " + row.Title);
+                    float x = (row.Glyph != '\0' ? 56 : 16) * s;
+                    float textRight = row.Width - 16 * s;
+                    var f = row.Field;
+                    if (f != null)
+                    {
+                        if (f.Right > row.Width - 15 * s) bad.Add("field past edge: " + row.Title);
+                        if (f.Top < 0 || f.Bottom > row.Height) bad.Add("field outside row: " + row.Title);
+                        textRight = f.Left - 12 * s;
+                    }
+                    using (var tf = new Font(Ink.MenuFamily, 13.5f * s, GraphicsUnit.Pixel))
+                    using (var df = new Font(Ink.MenuFamily, 12f * s, GraphicsUnit.Pixel))
+                    {
+                        const TextFormatFlags one = TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+                        int tw = TextRenderer.MeasureText(row.Title, tf, Size.Empty, one).Width;
+                        if (x + tw > textRight + 1) bad.Add("title clipped: " + row.Title + " (" + (int)(x + tw - textRight) + " px)");
+                        if (row.Detail.Length > 0)
+                        {
+                            if (row.DetailLines <= 1)
+                            {
+                                int dw = TextRenderer.MeasureText(row.Detail, df, Size.Empty, one).Width;
+                                if (x + dw > textRight + 1) bad.Add("detail clipped: " + row.Title + " (" + (int)(x + dw - textRight) + " px)");
+                            }
+                            else
+                            {
+                                int dh = TextRenderer.MeasureText(row.Detail, df, new Size((int)(textRight - x), int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height;
+                                if (dh > row.DetailLines * df.Height + 1) bad.Add("detail over " + row.DetailLines + " lines: " + row.Title);
+                            }
+                        }
+                    }
+                    var b = f as Button;
+                    if (b != null && b.Text.Length > 0 && !(b is KitPopup))
+                    {
+                        int need = TextRenderer.MeasureText(b.Text, b.Font).Width;
+                        if (need > b.Width - 8 * s) bad.Add("button text clipped: " + b.Text);
+                    }
+                }
+            }
+            return bad;
+        }
+
+        static string Name(Control c)
+        {
+            var row = c as KitRow;
+            if (row != null) return row.Title;
+            return c.GetType().Name + (c.Text.Length > 0 ? " " + c.Text : "");
+        }
+    }
+}

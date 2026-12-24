@@ -1,143 +1,488 @@
 <!DOCTYPE html>
-<html lang="id">
+<html lang="id" data-theme="system">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>agent-bridge</title>
+<meta name="color-scheme" content="dark light">
+<title>Pengaturan agent-bridge</title>
 <style>
-  :root { --bg:#0f1115; --card:#181b22; --line:#2a2f3a; --text:#e8eaf0; --sub:#9aa3b2; --acc:#4f8cff; --ok:#3fb950; --bad:#f85149; }
-  * { box-sizing: border-box; }
-  body { margin:0; font:14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--text); }
-  main { max-width:760px; margin:0 auto; padding:28px 18px 60px; }
-  h1 { font-size:20px; margin:0 0 4px; }
-  .lead { color:var(--sub); margin:0 0 20px; }
-  section { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px 18px; margin:0 0 14px; }
-  h2 { font-size:15px; margin:0 0 10px; }
-  .row { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:8px 0; border-top:1px solid var(--line); }
-  .row:first-of-type { border-top:0; }
-  .sub { color:var(--sub); font-size:12.5px; }
-  button { background:var(--acc); color:#fff; border:0; border-radius:8px; padding:7px 14px; font:inherit; cursor:pointer; }
-  button.ghost { background:transparent; border:1px solid var(--line); color:var(--text); }
-  button:disabled { opacity:.5; cursor:default; }
-  input[type=text], input[type=password], input[type=number] { background:#0c0e12; border:1px solid var(--line); color:var(--text); border-radius:8px; padding:7px 10px; font:inherit; width:100%; }
-  label.chk { display:flex; gap:8px; align-items:center; cursor:pointer; }
-  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--sub); margin-right:6px; }
-  .dot.on { background:var(--ok); } .dot.off { background:var(--bad); }
-  #qr { display:none; text-align:center; padding:12px 0 4px; }
-  #qr img { background:#fff; padding:10px; border-radius:10px; width:240px; height:240px; }
-  .code { font:600 22px/1.2 ui-monospace, Consolas, monospace; letter-spacing:2px; margin-top:10px; }
-  .grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin:8px 0; }
-  .msg { min-height:18px; font-size:12.5px; color:var(--sub); margin-top:6px; }
-  .msg.err { color:var(--bad); }
+  /* Tepi window tokens (Kit.cs KitInk over Ink.cs Tone.Dark / Tone.Paper): monochrome, accent = text */
+  :root, :root[data-theme=dark] {
+    color-scheme: dark;
+    --win:#0a0a0a; --side:#111111; --side-hover:#1c1c1c; --group:#161616; --line:#252525; --hover:#272727;
+    --raised:#4a4a4a; --text:#f5f5f7; --sub:#989899; --faint:#5d5d5e; --on-accent:#000000;
+    --btn-hover:#303030; --pri-hover:#d4d4d6; --sw-hover:#3b3b3c;
+    --pos:#6ec88c; --neg:#f07878; --warn:#ecb85c; --raised-shadow:none;
+  }
+  :root[data-theme=light] {
+    color-scheme: light;
+    --win:#f5f5f5; --side:#e9e9e9; --side-hover:#e1e1e1; --group:#ededed; --line:#d9d9d9; --hover:#e0e0e0;
+    --raised:#ffffff; --text:#0c0c0e; --sub:#646566; --faint:#9c9c9d; --on-accent:#f5f5f5;
+    --btn-hover:#cdcdcd; --pri-hover:#2e2e30; --sw-hover:#bebebe;
+    --pos:#1c8046; --neg:#be3232; --warn:#966000; --raised-shadow:0 1px 2px rgba(0,0,0,.14);
+  }
+  @media (prefers-color-scheme: light) {
+    :root[data-theme=system] {
+      color-scheme: light;
+      --win:#f5f5f5; --side:#e9e9e9; --side-hover:#e1e1e1; --group:#ededed; --line:#d9d9d9; --hover:#e0e0e0;
+      --raised:#ffffff; --text:#0c0c0e; --sub:#646566; --faint:#9c9c9d; --on-accent:#f5f5f5;
+      --btn-hover:#cdcdcd; --pri-hover:#2e2e30; --sw-hover:#bebebe;
+      --pos:#1c8046; --neg:#be3232; --warn:#966000; --raised-shadow:0 1px 2px rgba(0,0,0,.14);
+    }
+  }
+  * { box-sizing:border-box; }
+  html, body { height:100%; }
+  body {
+    margin:0; background:var(--win); color:var(--text);
+    font:13.5px/1.45 "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+    -webkit-font-smoothing:antialiased; -webkit-user-select:none; user-select:none;
+  }
+  input, .code, .sel { -webkit-user-select:text; user-select:text; }
+  button, input { font:inherit; color:inherit; }
+  svg.i { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; flex:none; }
   .hide { display:none !important; }
-  .warn { border-color:#d29922; background:#2a2210; }
-  .step { display:flex; align-items:center; gap:12px; padding:10px 0; border-top:1px solid var(--line); }
-  .step:first-of-type { border-top:0; }
-  .num { width:26px; height:26px; border-radius:50%; background:var(--line); display:flex; align-items:center; justify-content:center; font-weight:600; flex:none; }
-  .grow { flex:1; }
-  .tick { color:var(--ok); font-size:20px; font-weight:700; }
-  details > summary { cursor:pointer; color:var(--sub); margin:18px 0 12px; font-weight:600; }
+
+  /* Window: sidebar + content, like PrefsWindow (220 px side) */
+  .win { display:grid; grid-template-columns:220px minmax(0,1fr); grid-template-rows:minmax(0,1fr) auto; grid-template-areas:"nav main" "foot main"; height:100vh; height:100dvh; }
+  .side { grid-area:nav; background:var(--side); overflow-y:auto; padding:16px 0 8px; }
+  .foot { grid-area:foot; background:var(--side); padding:8px 10px 12px; }
+  main { grid-area:main; overflow-y:auto; scrollbar-gutter:stable; }
+  .page { max-width:760px; padding:22px 28px 40px; }
+
+  .brand { display:flex; align-items:center; gap:10px; height:32px; margin:0 12px 14px; padding:0 8px; font-weight:600; font-size:13.5px; }
+  .mark { width:30px; height:30px; border-radius:8px; background:var(--hover); display:grid; place-items:center; flex:none; }
+  .mark i { display:block; width:20px; height:10px; border-radius:5px; background:#000; position:relative; }
+  .mark i::after { content:""; position:absolute; right:3px; top:2.5px; width:5px; height:5px; border-radius:50%; background:#f5f5f7; }
+  .navhead { font-size:11.5px; font-weight:700; color:var(--sub); margin:6px 20px 4px; }
+  .nav { display:flex; flex-direction:column; gap:2px; }
+  .nav button {
+    display:flex; align-items:center; gap:8px; width:calc(100% - 20px); height:30px; margin:0 10px; padding:0 10px 0 11px;
+    border:0; border-radius:9px; background:transparent; color:var(--sub); font-size:13.5px; text-align:left; cursor:default;
+    transition:background-color .12s, color .12s;
+  }
+  .nav button span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .nav button:hover { background:var(--side-hover); }
+  .nav button[aria-selected=true] { background:var(--hover); color:var(--text); }
+  .nav .badge { margin-left:auto; min-width:18px; height:18px; padding:0 5px; border-radius:9px; background:var(--text); color:var(--on-accent); font-size:11px; font-weight:600; line-height:18px; text-align:center; }
+
+  /* Sidebar footer: compact rows */
+  .mini { display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:34px; padding:0 8px; font-size:12.5px; color:var(--text); }
+  .mini + .mini { border-top:1px solid var(--line); }
+  .foot .group { background:transparent; }
+  .ver { margin:8px 8px 0; font-size:11.5px; color:var(--sub); line-height:1.4; }
+
+  /* Page header: 52 px tile + 24 px title + note (PageHeader) */
+  .head { display:flex; align-items:center; gap:16px; margin:0 0 24px; }
+  .head .tile { width:52px; height:52px; border-radius:15px; background:var(--group); }
+  .head .tile svg.i { width:24px; height:24px; stroke-width:1.6; }
+  .head h1 { margin:0; font:600 24px/1.2 "Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif; letter-spacing:-.01em; }
+  .head p { margin:3px 0 0; font-size:13px; color:var(--sub); }
+
+  /* Caption above a group, ink on the row icons */
+  .cap { margin:0 0 8px 16px; font-size:12px; color:var(--sub); }
+  .cap.strong { font-weight:600; }
+  .note { margin:8px 16px 0; font-size:12px; color:var(--sub); }
+  .msg { margin:8px 16px 0; font-size:12px; color:var(--sub); }
+  .msg:empty { display:none; }
+  .msg.err { color:var(--neg); }
+  .gap { height:22px; }
+
+  /* Group of rows (KitGroup / KitRow) */
+  .group { background:var(--group); border-radius:12px; }
+  .row { position:relative; display:flex; flex-wrap:wrap; align-items:center; column-gap:12px; row-gap:8px; min-height:62px; padding:10px 16px; }
+  .row.one { min-height:52px; }
+  .row + .row::before, #wsl > .row::before { content:""; position:absolute; top:0; left:56px; right:16px; height:1px; background:var(--line); }
+  .row.bare + .row::before, .row + .row.bare::before { left:16px; }
+  .row > .tile { margin-right:-2px; }
+  .tile { width:30px; height:30px; border-radius:8px; background:var(--hover); display:grid; place-items:center; flex:none; color:var(--text); font-size:13px; font-weight:600; }
+  .tile.ok { color:var(--pos); }
+  .tile.warn { color:var(--warn); }
+  .tile.bad { color:var(--neg); }
+  .txt { flex:1 1 200px; min-width:0; }
+  .t { font-size:13.5px; line-height:20px; }
+  .d { font-size:12px; line-height:17px; color:var(--sub); margin-top:1px; overflow-wrap:anywhere; }
+  .ctl { flex:none; display:flex; align-items:center; gap:8px; margin-left:auto; }
+  .row.wide .ctl { flex:0 1 300px; min-width:200px; }
+  .row.wide .ctl .field { flex:1; min-width:0; }
+  .dis .t, .dis .d { color:var(--faint); }
+
+  /* Pill buttons (KitButton): plain on Line, primary in text ink */
+  .btn { height:30px; padding:0 16px; border:0; border-radius:15px; background:var(--line); color:var(--text); font-size:12.5px; white-space:nowrap; cursor:default; transition:background-color .12s, transform .08s; }
+  .btn:hover { background:var(--btn-hover); }
+  .btn:active { transform:scale(.97); }
+  .btn.pri { background:var(--text); color:var(--win); }
+  .btn.pri:hover { background:var(--pri-hover); }
+  .btn:disabled { opacity:.45; transform:none; }
+  .link { display:flex; align-items:center; gap:4px; color:var(--sub); }
+  .chev { width:14px; height:14px; }
+  .rowbtn { display:block; width:100%; padding:0; border:0; background:var(--group); text-align:left; cursor:default; border-radius:12px; color:inherit; }
+  .rowbtn:hover { background:var(--side-hover); }
+
+  /* Fields: rounded well on Line */
+  .field { height:30px; padding:0 10px; border:0; border-radius:8px; background:var(--line); color:var(--text); font-size:12.5px; outline:none; width:100%; }
+  .field::placeholder { color:var(--sub); opacity:1; }
+  .field:focus { box-shadow:inset 0 0 0 1.2px var(--sub); }
+  .field.num { width:76px; text-align:right; -moz-appearance:textfield; }
+  .unit { font-size:12px; color:var(--sub); }
+
+  /* Switch (KitSwitch): 40x22 track, 18 px knob; on = text ink */
+  .sw { position:relative; display:inline-block; width:40px; height:22px; flex:none; }
+  .sw input { position:absolute; inset:0; width:100%; height:100%; margin:0; opacity:0; cursor:default; z-index:1; }
+  .sw span { position:absolute; inset:0; border-radius:11px; background:var(--line); transition:background-color .15s; }
+  .sw span::after { content:""; position:absolute; left:2px; top:2px; width:18px; height:18px; border-radius:9px; background:var(--sub); transition:transform .22s cubic-bezier(.3,1.35,.5,1), width .08s, background-color .15s; }
+  .sw:hover input:not(:checked) + span { background:var(--sw-hover); }
+  .sw input:active + span::after { width:23px; }
+  .sw input:checked + span { background:var(--text); }
+  .sw input:checked + span::after { transform:translateX(18px); background:var(--on-accent); }
+  .sw input:checked:active + span::after { transform:translateX(13px); }
+  .sw input:disabled + span { opacity:.45; }
+  .sw.sm { width:32px; height:18px; }
+  .sw.sm span { border-radius:9px; }
+  .sw.sm span::after { width:14px; height:14px; border-radius:7px; }
+  .sw.sm input:checked + span::after { transform:translateX(14px); }
+  .sw.sm input:active + span::after { width:17px; }
+  .sw.sm input:checked:active + span::after { transform:translateX(11px); }
+
+  /* Segmented (KitSegmented): Line track, raised pick */
+  .seg { display:inline-flex; padding:2px; border-radius:999px; background:var(--line); }
+  .seg button { height:22px; padding:0 9px; border:0; border-radius:999px; background:transparent; color:var(--text); font-size:11.5px; cursor:default; }
+  .seg button:hover { background:var(--btn-hover); }
+  .seg button[aria-checked=true] { background:var(--raised); box-shadow:var(--raised-shadow); }
+
+  /* Keyboard rings only (Tepi: no rings after the mouse) */
+  :focus { outline:none; }
+  :focus-visible { outline:1.6px solid var(--text); outline-offset:2px; }
+  .sw input:focus-visible { outline:none; }
+  .sw input:focus-visible + span { outline:1.6px solid var(--text); outline-offset:2px; }
+  .field:focus-visible { outline:none; }
+  .nav button:focus-visible { outline-offset:-1px; }
+
+  .dot { display:inline-block; width:7px; height:7px; border-radius:50%; background:var(--faint); margin:0 6px 1px 0; vertical-align:middle; }
+  .dot.on { background:var(--pos); }
+  .dot.off { background:var(--neg); }
+  .dot.wait { background:var(--warn); }
+
+  /* Pairing body under its row */
+  .qr { display:flex; flex-wrap:wrap; align-items:center; gap:18px 22px; padding:2px 16px 18px 56px; }
+  .qrimg { width:180px; height:180px; padding:8px; border-radius:12px; background:#fff; flex:none; }
+  .qrimg img { display:block; width:164px; height:164px; image-rendering:pixelated; }
+  .qrinfo { flex:1 1 200px; min-width:0; }
+  .code { font:600 21px/1.2 ui-monospace, "Cascadia Mono", Consolas, "SF Mono", Menlo, monospace; letter-spacing:.08em; margin:2px 0 4px; overflow-wrap:anywhere; }
+  .how { margin:12px 0 14px; padding:0 0 0 18px; font-size:12px; color:var(--sub); line-height:1.6; }
+
+  .val { font-size:13px; color:var(--sub); font-variant-numeric:tabular-nums; }
+
+  ::-webkit-scrollbar { width:12px; height:12px; }
+  ::-webkit-scrollbar-thumb { background:var(--line); border-radius:6px; border:3px solid transparent; background-clip:padding-box; }
+  ::-webkit-scrollbar-thumb:hover { background:var(--faint); background-clip:padding-box; border:3px solid transparent; }
+  ::-webkit-scrollbar-track { background:transparent; }
+
+  @media (prefers-reduced-motion: reduce) { * { transition:none !important; } }
+
+  /* Narrow window (or 200 % zoom): sidebar on top, footer at the end */
+  @media (max-width: 640px) {
+    .win { grid-template-columns:minmax(0,1fr); grid-template-rows:auto 1fr auto; grid-template-areas:"nav" "main" "foot"; height:auto; min-height:100vh; }
+    main { overflow:visible; }
+    .side { padding:10px 0 10px; overflow:visible; }
+    .brand { margin-bottom:8px; }
+    .navhead { display:none; }
+    .nav { flex-direction:row; flex-wrap:wrap; padding:0 10px; }
+    .nav button { width:auto; margin:0; }
+    .page { padding:18px 14px 28px; }
+    .head .tile { width:44px; height:44px; border-radius:13px; }
+    .head h1 { font-size:21px; }
+    .qr { padding-left:16px; }
+    .row.wide .ctl { flex-basis:100%; margin-left:42px; }
+  }
 </style>
 </head>
 <body>
-<main>
-  <h1>agent-bridge</h1>
-  <p class="lead">Jawab permintaan agen coding dari HP.</p>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-start" viewBox="0 0 24 24"><path d="M5 21V4h12l-2.5 4L17 12H5"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M10.5 18.5h3"/></symbol>
+  <symbol id="i-agent" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M7 10l3 2.2L7 14.4M12.5 15h4.5"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.8h-15z"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0"/></symbol>
+  <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 18.5h10.2a4 4 0 0 0 .4-8 6 6 0 0 0-11.5 1.6A3.3 3.3 0 0 0 7 18.5z"/></symbol>
+  <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M2.5 9a14 14 0 0 1 19 0M5.8 12.6a9.5 9.5 0 0 1 12.4 0M9.2 16.1a4.8 4.8 0 0 1 5.6 0"/><path d="M12 19.6h.01" stroke-width="2.6"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.3l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.7l1-1"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15.5" r="3.8"/><path d="M10.8 12.8 19 4.6M16 7.6l2.2 2.2M13.8 9.8l1.8 1.8"/></symbol>
+  <symbol id="i-reply" viewBox="0 0 24 24"><path d="M9.5 7 4.5 12l5 5"/><path d="M4.5 12H14a6 6 0 0 1 6 6v1"/></symbol>
+  <symbol id="i-queue" viewBox="0 0 24 24"><path d="M9 6.5h11M9 12h11M9 17.5h11"/><path d="M4.5 6.5h.01M4.5 12h.01M4.5 17.5h.01" stroke-width="2.6"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 3.5 21 8.5l-9 5-9-5z"/><path d="m3 13 9 5 9-5"/></symbol>
+  <symbol id="i-server" viewBox="0 0 24 24"><rect x="3.5" y="4" width="17" height="7" rx="2"/><rect x="3.5" y="13" width="17" height="7" rx="2"/><path d="M7.5 7.5h.01M7.5 16.5h.01" stroke-width="2.6"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3.2 19.5 6v5.6c0 4.6-3.2 7.7-7.5 9.2-4.3-1.5-7.5-4.6-7.5-9.2V6z"/><path d="m9 12 2.2 2.2L15.2 10"/></symbol>
+  <symbol id="i-tray" viewBox="0 0 24 24"><rect x="3" y="13.5" width="18" height="6.5" rx="2"/><path d="M12 4v6.5M9 7.8l3 3 3-3"/></symbol>
+  <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M3 12h4l2.5-6.5 5 13 2.5-6.5h4"/></symbol>
+  <symbol id="i-hand" viewBox="0 0 24 24"><path d="M8 12V6.5a1.5 1.5 0 0 1 3 0V11m0-5.5V4.8a1.5 1.5 0 0 1 3 0V11m0-4.5a1.5 1.5 0 0 1 3 0V14a6.5 6.5 0 0 1-6.5 6.5c-2.2 0-3.6-.8-4.9-2.3L3.8 15a1.5 1.5 0 0 1 2.2-2l2 2"/></symbol>
+  <symbol id="i-done" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="m8.2 12.2 2.6 2.6 5-5.4"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 4 21 19.5H3z"/><path d="M12 10v4.2"/><path d="M12 17h.01" stroke-width="2.6"/></symbol>
+  <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="m9.5 6 6 6-6 6"/></symbol>
+</svg>
 
-  <section id="notInst" class="hide warn">
-    <b>Pindahkan dulu ke Applications.</b> Seret <b>AgentBridge</b> ke folder Applications, keluarkan
-    disk image, lalu buka dari Applications. Kalau dijalankan dari sini, agen tidak bisa menemukan aplikasi.
-  </section>
+<div class="win">
+  <aside class="side">
+    <div class="brand"><span class="mark" aria-hidden="true"><i></i></span><span>agent-bridge</span></div>
+    <div class="navhead" data-t="Pengaturan">Pengaturan</div>
+    <nav class="nav" role="tablist" aria-orientation="vertical" id="nav" data-ta="Pengaturan" aria-label="Pengaturan">
+      <button role="tab" id="tab-mulai" data-page="mulai" aria-controls="pg-mulai" class="hide"><svg class="i"><use href="#i-start"/></svg><span data-t="Mulai">Mulai</span></button>
+      <button role="tab" id="tab-hp" data-page="hp" aria-controls="pg-hp"><svg class="i"><use href="#i-phone"/></svg><span data-t="HP dan akun">HP dan akun</span></button>
+      <button role="tab" id="tab-agen" data-page="agen" aria-controls="pg-agen"><svg class="i"><use href="#i-agent"/></svg><span data-t="Agen coding">Agen coding</span></button>
+      <button role="tab" id="tab-notif" data-page="notif" aria-controls="pg-notif"><svg class="i"><use href="#i-bell"/></svg><span data-t="Notifikasi">Notifikasi</span><span class="badge hide" id="pendBadge"></span></button>
+    </nav>
+  </aside>
 
-  <section id="steps">
-    <h2>Mulai</h2>
-    <div class="step" id="step1"><span class="num">1</span><div class="grow"><b>Pasangkan HP</b>
-      <div class="sub" id="step1Sub">Buka aplikasi agent-bridge di HP, ketuk Pindai, arahkan ke QR.</div></div>
-      <span class="tick hide" id="tick1">✓</span></div>
-    <div id="qr"><img id="qrImg" alt="QR pemasangan"><div class="code" id="code"></div><div class="sub" id="left"></div>
-      <div class="sub">Tidak bisa pindai? Ketik kode di atas di HP.</div></div>
-    <div class="step" id="step2"><span class="num">2</span><div class="grow"><b>Hubungkan agen</b>
-      <div class="sub" id="found">Mencari agen…</div></div>
-      <button id="allBtn">Hubungkan semua</button><span class="tick hide" id="tick2">✓</span></div>
-    <div class="msg" id="allMsg"></div>
-    <div class="step"><span class="num">3</span><div class="grow"><b>Selesai</b>
-      <div class="sub" id="doneSub">Buka sesi agen baru. Permintaan izin dan pertanyaan muncul di HP. Aplikasi ini jalan sendiri di menu bar dan menyala lagi setelah komputer dinyalakan ulang.</div></div></div>
-  </section>
-
-  <section>
-    <h2>Status</h2>
-    <div id="status" class="sub">Memuat…</div>
-    <div id="errors" class="msg err"></div>
-  </section>
-
-  <details id="adv"><summary>Lanjutan</summary>
-
-  <section>
-    <h2>HP</h2>
-    <div class="row">
-      <div><div id="phoneLine">Belum ada HP</div><div class="sub">Pindai QR dari aplikasi di HP. Kode berlaku 5 menit.</div></div>
-      <div><button id="pairBtn">Pasangkan HP</button> <button id="forgetBtn" class="ghost hide">Lupakan</button></div>
+  <div class="foot">
+    <div class="group">
+      <div class="mini"><span id="lblLogin" data-t="Mulai saat login">Mulai saat login</span>
+        <label class="sw sm"><input type="checkbox" role="switch" id="autostart" aria-labelledby="lblLogin"><span></span></label></div>
+      <div class="mini"><span id="lblLang" data-t="Bahasa">Bahasa</span>
+        <div class="seg" role="radiogroup" aria-labelledby="lblLang" id="langSeg">
+          <button role="radio" data-v="id">ID</button><button role="radio" data-v="en">EN</button></div></div>
+      <div class="mini"><span id="lblTheme" data-t="Tema">Tema</span>
+        <div class="seg" role="radiogroup" aria-labelledby="lblTheme" id="themeSeg">
+          <button role="radio" data-v="system" data-t="Sistem">Sistem</button><button role="radio" data-v="dark" data-t="Gelap">Gelap</button><button role="radio" data-v="light" data-t="Terang">Terang</button></div></div>
     </div>
-  </section>
+    <div class="ver"><span id="ver">agent-bridge</span><br><span data-t="Berbasis Tepi · lisensi MIT">Berbasis Tepi · lisensi MIT</span></div>
+  </div>
 
-  <section>
-    <h2>Agen</h2>
-    <div id="agents"></div>
-    <div class="msg" id="agentMsg"></div>
-  </section>
-
-  <section>
-    <h2>Koneksi</h2>
-    <div class="sub" id="bakedNote"></div>
-    <label class="chk"><input type="checkbox" id="relayOn"> Sambung lewat relay tim (HP bisa di mana saja)</label>
-    <div class="grid">
-      <div><div class="sub">Alamat relay</div><input type="text" id="relayUrl" placeholder="https://relay.domain.com"></div>
-      <div><div class="sub">Kode tim</div><input type="password" id="team" placeholder="kode dari admin"></div>
+  <main id="main">
+    <!-- Shared: problems first, on whichever page is open -->
+    <div class="page" id="alerts" style="padding-bottom:0" hidden>
+      <div class="group" id="notInst" hidden>
+        <div class="row"><span class="tile warn"><svg class="i"><use href="#i-warn"/></svg></span>
+          <div class="txt"><div class="t" data-t="Pindahkan dulu ke Applications">Pindahkan dulu ke Applications</div>
+            <div class="d" data-t="Seret AgentBridge ke folder Applications, keluarkan disk image, lalu buka dari Applications. Kalau dijalankan dari sini, agen tidak bisa menemukan aplikasi.">Seret AgentBridge ke folder Applications, keluarkan disk image, lalu buka dari Applications. Kalau dijalankan dari sini, agen tidak bisa menemukan aplikasi.</div></div></div>
+      </div>
+      <div class="group" id="errBox" hidden style="margin-top:0">
+        <div class="row"><span class="tile bad"><svg class="i"><use href="#i-warn"/></svg></span>
+          <div class="txt"><div class="t" data-t="Ada yang tidak jalan">Ada yang tidak jalan</div><div class="d" id="errors"></div></div></div>
+      </div>
     </div>
-    <button id="relaySave">Simpan</button>
-    <div class="msg" id="relayMsg"></div>
-    <div class="row"><label class="chk"><input type="checkbox" id="lanOn"> Juga lewat Wi-Fi yang sama</label>
-      <span class="sub">tanpa relay; sistem bisa minta izin firewall</span></div>
-    <div class="msg" id="lanMsg"></div>
-  </section>
 
-  <section>
-    <h2>Lainnya</h2>
-    <div class="row">
-      <label class="chk"><input type="checkbox" id="replyOn"> Balas agen yang selesai dari HP (Claude Code)</label>
-      <span class="sub">tunggu <input type="number" id="replyWait" min="60" max="600" style="width:80px"> dtk</span>
-    </div>
-    <div class="row">
-      <label class="chk"><input type="checkbox" id="queueOn"> Terima perintah dari HP (Claude Code)</label>
-      <span class="sub">dikirim saat agen selesai bekerja</span>
-    </div>
-    <div class="row"><label class="chk"><input type="checkbox" id="autostart"> Mulai saat login</label></div>
-    <div class="msg" id="otherMsg"></div>
-  </section>
+    <!-- Mulai: first run -->
+    <section class="page hide" id="pg-mulai" role="tabpanel" aria-labelledby="tab-mulai">
+      <div class="head"><span class="tile"><svg class="i"><use href="#i-start"/></svg></span>
+        <div><h1 data-t="Mulai">Mulai</h1><p data-t="Tiga langkah, sekali saja.">Tiga langkah, sekali saja.</p></div></div>
+      <div class="group" id="steps">
+        <div class="row" id="step1"><span class="tile" id="num1">1</span>
+          <div class="txt"><div class="t" data-t="Pasangkan HP">Pasangkan HP</div><div class="d" id="step1Sub"></div></div></div>
+        <div class="qr hide" data-qr>
+          <div class="qrimg"><img alt="QR pemasangan" data-ta="QR pemasangan" data-qrimg></div>
+          <div class="qrinfo"><div class="d" data-t="Kode">Kode</div><div class="code" data-code></div><div class="d" data-left></div>
+            <ol class="how"><li data-t="Buka aplikasi agent-bridge di HP">Buka aplikasi agent-bridge di HP</li><li data-t="Ketuk Pindai, arahkan ke QR">Ketuk Pindai, arahkan ke QR</li><li data-t="Tidak bisa pindai? Ketik kode di atas di HP">Tidak bisa pindai? Ketik kode di atas di HP</li></ol>
+            <button class="btn" data-newcode data-t="Kode baru">Kode baru</button></div>
+        </div>
+        <div class="row" id="step2"><span class="tile" id="num2">2</span>
+          <div class="txt"><div class="t" data-t="Hubungkan agen">Hubungkan agen</div><div class="d" id="found"></div></div>
+          <div class="ctl"><button class="btn pri" id="allBtn" data-t="Hubungkan semua">Hubungkan semua</button></div></div>
+        <div class="row"><span class="tile" id="num3">3</span>
+          <div class="txt"><div class="t" data-t="Selesai">Selesai</div><div class="d" id="doneSub"></div></div></div>
+      </div>
+      <div class="msg" id="allMsg"></div>
+      <div class="gap"></div>
+      <button class="group rowbtn" data-go="hp"><div class="row one"><span class="tile"><svg class="i"><use href="#i-phone"/></svg></span>
+        <div class="txt"><div class="t" data-t="Semua pengaturan">Semua pengaturan</div></div><div class="ctl link"><svg class="i chev"><use href="#i-chev"/></svg></div></div></button>
+    </section>
 
-  <section id="wslBox" class="hide">
-    <h2>Agen di WSL</h2>
-    <div class="sub">Pasang hook Claude Code dan Codex di distro WSL. Interop WSL harus menyala.</div>
-    <div id="wsl"></div>
-    <button id="wslFind" class="ghost">Cari distro</button>
-    <div class="msg" id="wslMsg"></div>
-  </section>
+    <!-- HP dan akun -->
+    <section class="page hide" id="pg-hp" role="tabpanel" aria-labelledby="tab-hp">
+      <div class="head"><span class="tile"><svg class="i"><use href="#i-phone"/></svg></span>
+        <div><h1 data-t="HP dan akun">HP dan akun</h1><p data-t="HP yang menjawab agen, dan jalurnya ke komputer ini.">HP yang menjawab agen, dan jalurnya ke komputer ini.</p></div></div>
 
-  <section>
-    <h2>Agen lewat SSH</h2>
-    <div class="row">
-      <div class="sub">Skrip sh + hook untuk server Linux, disambung dengan <code>ssh -R</code>.</div>
-      <button id="sshBtn" class="ghost">Buat skrip</button>
-    </div>
-    <div class="msg" id="sshMsg"></div>
-  </section>
+      <div class="cap" data-t="HP">HP</div>
+      <div class="group">
+        <div class="row"><span class="tile"><svg class="i"><use href="#i-phone"/></svg></span>
+          <div class="txt"><div class="t" id="phoneLine"></div><div class="d" id="phoneSub"></div></div>
+          <div class="ctl"><button class="btn" id="forgetBtn" data-t="Lupakan">Lupakan</button><button class="btn pri" id="pairBtn" data-t="Pasangkan HP">Pasangkan HP</button></div></div>
+        <div class="qr hide" data-qr>
+          <div class="qrimg"><img alt="QR pemasangan" data-ta="QR pemasangan" data-qrimg></div>
+          <div class="qrinfo"><div class="d" data-t="Kode">Kode</div><div class="code" data-code></div><div class="d" data-left></div>
+            <ol class="how"><li data-t="Buka aplikasi agent-bridge di HP">Buka aplikasi agent-bridge di HP</li><li data-t="Ketuk Pindai, arahkan ke QR">Ketuk Pindai, arahkan ke QR</li><li data-t="Tidak bisa pindai? Ketik kode di atas di HP">Tidak bisa pindai? Ketik kode di atas di HP</li></ol>
+            <button class="btn" data-newcode data-t="Kode baru">Kode baru</button></div>
+        </div>
+      </div>
+      <div class="note" id="pairNote" data-t="Kode berlaku 5 menit dan diganti sendiri selama belum ada HP.">Kode berlaku 5 menit dan diganti sendiri selama belum ada HP.</div>
+      <div class="gap"></div>
 
-  </details>
-</main>
+      <div class="cap" data-t="Koneksi">Koneksi</div>
+      <div class="group">
+        <div class="row"><span class="tile"><svg class="i"><use href="#i-cloud"/></svg></span>
+          <div class="txt"><div class="t" id="lblRelay" data-t="Relay tim">Relay tim</div><div class="d" id="relaySub"></div></div>
+          <div class="ctl"><label class="sw"><input type="checkbox" role="switch" id="relayOn" aria-labelledby="lblRelay"><span></span></label></div></div>
+        <div class="row one wide"><span class="tile"><svg class="i"><use href="#i-link"/></svg></span>
+          <div class="txt"><label class="t" for="relayUrl" data-t="Alamat relay">Alamat relay</label></div>
+          <div class="ctl"><input class="field" type="text" id="relayUrl" placeholder="https://relay.domain.com" spellcheck="false" autocomplete="off"></div></div>
+        <div class="row one wide"><span class="tile"><svg class="i"><use href="#i-key"/></svg></span>
+          <div class="txt"><label class="t" for="team" data-t="Kode tim">Kode tim</label></div>
+          <div class="ctl"><input class="field" type="password" id="team" placeholder="kode dari admin" autocomplete="off"><button class="btn" id="relaySave" data-t="Simpan">Simpan</button></div></div>
+      </div>
+      <div class="note hide" id="bakedNote" data-t="Relay dan kode tim sudah bawaan aplikasi. Kosongkan kode tim untuk memakai kode bawaan.">Relay dan kode tim sudah bawaan aplikasi. Kosongkan kode tim untuk memakai kode bawaan.</div>
+      <div class="msg" id="relayMsg"></div>
+      <div class="gap"></div>
+
+      <div class="group">
+        <div class="row"><span class="tile"><svg class="i"><use href="#i-wifi"/></svg></span>
+          <div class="txt"><div class="t" id="lblLan" data-t="Juga lewat Wi-Fi yang sama">Juga lewat Wi-Fi yang sama</div><div class="d" data-t="Tanpa relay; sistem bisa minta izin firewall">Tanpa relay; sistem bisa minta izin firewall</div></div>
+          <div class="ctl"><label class="sw"><input type="checkbox" role="switch" id="lanOn" aria-labelledby="lblLan"><span></span></label></div></div>
+      </div>
+      <div class="msg" id="lanMsg"></div>
+    </section>
+
+    <!-- Agen coding -->
+    <section class="page hide" id="pg-agen" role="tabpanel" aria-labelledby="tab-agen">
+      <div class="head"><span class="tile"><svg class="i"><use href="#i-agent"/></svg></span>
+        <div><h1 data-t="Agen coding">Agen coding</h1><p data-t="Hook dipasang dengan cadangan file lama; berlaku di sesi agen baru.">Hook dipasang dengan cadangan file lama; berlaku di sesi agen baru.</p></div></div>
+
+      <div class="cap" data-t="Di komputer ini">Di komputer ini</div>
+      <div class="group" id="agents"></div>
+      <div class="msg" id="agentMsg"></div>
+      <div class="gap"></div>
+
+      <div id="wslBox" class="hide">
+        <div class="cap" data-t="Agen di WSL">Agen di WSL</div>
+        <div class="group">
+          <div class="row"><span class="tile"><svg class="i"><use href="#i-layers"/></svg></span>
+            <div class="txt"><div class="t" data-t="Distro WSL">Distro WSL</div><div class="d" data-t="Pasang hook Claude Code dan Codex di distro WSL. Interop WSL harus menyala.">Pasang hook Claude Code dan Codex di distro WSL. Interop WSL harus menyala.</div></div>
+            <div class="ctl"><button class="btn" id="wslFind" data-t="Cari distro">Cari distro</button></div></div>
+          <div id="wsl" style="display:contents"></div>
+        </div>
+        <div class="msg" id="wslMsg"></div>
+        <div class="gap"></div>
+      </div>
+
+      <div class="group">
+        <div class="row"><span class="tile"><svg class="i"><use href="#i-server"/></svg></span>
+          <div class="txt"><div class="t" data-t="Agen lewat SSH">Agen lewat SSH</div><div class="d"><span data-t="Skrip sh + hook untuk server Linux, disambung dengan">Skrip sh + hook untuk server Linux, disambung dengan</span> <code>ssh -R</code></div></div>
+          <div class="ctl"><button class="btn" id="sshBtn" data-t="Buat skrip">Buat skrip</button></div></div>
+      </div>
+      <div class="msg" id="sshMsg"></div>
+      <div class="gap"></div>
+
+      <div class="cap" data-t="Dari HP (Claude Code)">Dari HP (Claude Code)</div>
+      <div class="group">
+        <div class="row" id="replyRow"><span class="tile"><svg class="i"><use href="#i-reply"/></svg></span>
+          <div class="txt"><div class="t" id="lblReply" data-t="Balas agen yang selesai dari HP">Balas agen yang selesai dari HP</div><div class="d" data-t="Agen menunggu balasanmu sebelum benar-benar berhenti">Agen menunggu balasanmu sebelum benar-benar berhenti</div></div>
+          <div class="ctl"><label class="sw"><input type="checkbox" role="switch" id="replyOn" aria-labelledby="lblReply"><span></span></label></div></div>
+        <div class="row one" id="waitRow"><span class="tile"><svg class="i"><use href="#i-clock"/></svg></span>
+          <div class="txt"><label class="t" for="replyWait" data-t="Tunggu balasan">Tunggu balasan</label></div>
+          <div class="ctl"><input class="field num" type="number" id="replyWait" min="60" max="600" step="30"><span class="unit" data-t="dtk">dtk</span></div></div>
+        <div class="row"><span class="tile"><svg class="i"><use href="#i-queue"/></svg></span>
+          <div class="txt"><div class="t" id="lblQueue" data-t="Terima perintah dari HP">Terima perintah dari HP</div><div class="d" data-t="Dikirim saat agen selesai bekerja">Dikirim saat agen selesai bekerja</div></div>
+          <div class="ctl"><label class="sw"><input type="checkbox" role="switch" id="queueOn" aria-labelledby="lblQueue"><span></span></label></div></div>
+        <div class="row"><span class="tile"><svg class="i"><use href="#i-agent"/></svg></span>
+          <div class="txt"><div class="t" id="lblDiscover" data-t="Temukan sesi Claude yang sudah berjalan">Temukan sesi Claude yang sudah berjalan</div><div class="d" data-t="Sesi yang aktif 30 menit terakhir muncul sebagai diam. Hanya dibaca di komputer ini">Sesi yang aktif 30 menit terakhir muncul sebagai diam. Hanya dibaca di komputer ini</div></div>
+          <div class="ctl"><label class="sw"><input type="checkbox" role="switch" id="discover" aria-labelledby="lblDiscover"><span></span></label></div></div>
+      </div>
+      <div class="msg" id="otherMsg"></div>
+      <div class="gap"></div>
+
+      <div class="group">
+        <div class="row"><span class="tile"><svg class="i"><use href="#i-shield"/></svg></span>
+          <div class="txt"><div class="t" data-t="Izinkan yang serupa">Izinkan yang serupa</div><div class="d" data-t="Di HP: setujui sekali, lalu alat dan pola yang sama lolos 10 menit di sesi itu. Permintaan berisiko selalu ditanya lagi.">Di HP: setujui sekali, lalu alat dan pola yang sama lolos 10 menit di sesi itu. Permintaan berisiko selalu ditanya lagi.</div></div></div>
+      </div>
+    </section>
+
+    <!-- Notifikasi -->
+    <section class="page hide" id="pg-notif" role="tabpanel" aria-labelledby="tab-notif">
+      <div class="head"><span class="tile"><svg class="i"><use href="#i-bell"/></svg></span>
+        <div><h1 data-t="Notifikasi">Notifikasi</h1><p data-t="Apa yang sampai ke HP, dan yang sedang berjalan.">Apa yang sampai ke HP, dan yang sedang berjalan.</p></div></div>
+
+      <div class="cap" data-t="Ke HP">Ke HP</div>
+      <div class="group">
+        <div class="row"><span class="tile"><svg class="i"><use href="#i-hand"/></svg></span>
+          <div class="txt"><div class="t" data-t="Izin dan pertanyaan">Izin dan pertanyaan</div><div class="d" data-t="Agen menunggu jawabanmu; terminal tetap bisa menjawab">Agen menunggu jawabanmu; terminal tetap bisa menjawab</div></div>
+          <div class="ctl"><span class="val" data-t="Selalu">Selalu</span></div></div>
+        <div class="row"><span class="tile"><svg class="i"><use href="#i-done"/></svg></span>
+          <div class="txt"><div class="t" data-t="Agen selesai">Agen selesai</div><div class="d" id="finSub"></div></div>
+          <div class="ctl"><button class="btn" data-go="agen" data-focus="replyOn" data-t="Atur balasan">Atur balasan</button></div></div>
+        <div class="row"><span class="tile"><svg class="i"><use href="#i-sound"/></svg></span>
+          <div class="txt"><div class="t" data-t="Suara dan getar">Suara dan getar</div><div class="d" data-t="Mengikuti pengaturan notifikasi aplikasi di HP">Mengikuti pengaturan notifikasi aplikasi di HP</div></div></div>
+      </div>
+      <div class="gap"></div>
+
+      <div class="cap" data-t="Di komputer ini">Di komputer ini</div>
+      <div class="group">
+        <div class="row"><span class="tile"><svg class="i"><use href="#i-tray"/></svg></span>
+          <div class="txt"><div class="t" id="trayTitle"></div><div class="d" data-t="Ikonnya berubah selama ada yang menunggu jawaban HP">Ikonnya berubah selama ada yang menunggu jawaban HP</div></div></div>
+        <div class="row one"><span class="tile"><svg class="i"><use href="#i-pulse"/></svg></span>
+          <div class="txt"><div class="t" data-t="Menunggu jawaban">Menunggu jawaban</div></div>
+          <div class="ctl"><span class="val" id="pendVal">0</span></div></div>
+        <div class="row one"><span class="tile"><svg class="i"><use href="#i-agent"/></svg></span>
+          <div class="txt"><div class="t" data-t="Sesi agen aktif">Sesi agen aktif</div></div>
+          <div class="ctl"><span class="val" id="sessVal">0</span></div></div>
+      </div>
+      <div class="note" id="status"></div>
+    </section>
+  </main>
+</div>
 <script>
 const K = new URLSearchParams(location.search).get('k') || '';
+const wantPair = location.hash === '#pair';
 history.replaceState(null, '', '/?k=' + K);
 const $ = (id) => document.getElementById(id);
+const all = (sel) => Array.from(document.querySelectorAll(sel));
+const root = document.documentElement;
+
+// English for the page's own text; messages from the app itself stay as they are
+const EN = {
+  'Pengaturan': 'Settings', 'Pengaturan agent-bridge': 'agent-bridge Settings', 'Mulai': 'Get started', 'HP dan akun': 'Phone & account', 'Agen coding': 'Coding agents', 'Notifikasi': 'Notifications',
+  'Mulai saat login': 'Start at login', 'Bahasa': 'Language', 'Tema': 'Theme', 'Sistem': 'System', 'Gelap': 'Dark', 'Terang': 'Light',
+  'Berbasis Tepi · lisensi MIT': 'Based on Tepi · MIT license',
+  'Pindahkan dulu ke Applications': 'Move it to Applications first',
+  'Seret AgentBridge ke folder Applications, keluarkan disk image, lalu buka dari Applications. Kalau dijalankan dari sini, agen tidak bisa menemukan aplikasi.': 'Drag AgentBridge to the Applications folder, eject the disk image, then open it from Applications. Run from here, agents cannot find the app.',
+  'Ada yang tidak jalan': 'Something is not working',
+  'Tiga langkah, sekali saja.': 'Three steps, once.', 'Buka aplikasi agent-bridge di HP, ketuk Pindai, arahkan ke QR.': 'Open the agent-bridge app on the phone, tap Scan, point it at the QR.', 'Pasangkan HP': 'Pair phone', 'Hubungkan agen': 'Connect agents', 'Hubungkan semua': 'Connect all', 'Selesai': 'Done', 'Semua pengaturan': 'All settings',
+  'QR pemasangan': 'Pairing QR', 'Kode': 'Code', 'Kode baru': 'New code',
+  'Buka aplikasi agent-bridge di HP': 'Open the agent-bridge app on the phone', 'Ketuk Pindai, arahkan ke QR': 'Tap Scan and point it at the QR', 'Tidak bisa pindai? Ketik kode di atas di HP': "Can't scan? Type the code above on the phone",
+  'HP yang menjawab agen, dan jalurnya ke komputer ini.': 'The phone that answers your agents, and how it reaches this computer.',
+  'HP': 'Phone', 'Lupakan': 'Forget', 'Kode berlaku 5 menit dan diganti sendiri selama belum ada HP.': 'A code lasts 5 minutes and renews itself until a phone is paired.',
+  'Koneksi': 'Connection', 'Relay tim': 'Team relay', 'Alamat relay': 'Relay address', 'Kode tim': 'Team code', 'Simpan': 'Save',
+  'Relay dan kode tim sudah bawaan aplikasi. Kosongkan kode tim untuk memakai kode bawaan.': 'Relay and team code are built into this app. Leave the team code empty to use the built-in one.',
+  'Juga lewat Wi-Fi yang sama': 'Also over the same Wi-Fi', 'Tanpa relay; sistem bisa minta izin firewall': 'No relay needed; the system may ask for firewall access',
+  'Hook dipasang dengan cadangan file lama; berlaku di sesi agen baru.': 'Hooks are installed with a backup of the old file; they apply to new agent sessions.',
+  'Di komputer ini': 'On this computer', 'Agen di WSL': 'Agents in WSL', 'Distro WSL': 'WSL distros', 'Pasang hook Claude Code dan Codex di distro WSL. Interop WSL harus menyala.': 'Install Claude Code and Codex hooks in a WSL distro. WSL interop must be on.',
+  'Cari distro': 'Find distros', 'Agen lewat SSH': 'Agents over SSH', 'Skrip sh + hook untuk server Linux, disambung dengan': 'sh script + hooks for a Linux server, connected with', 'Buat skrip': 'Make script',
+  'Dari HP (Claude Code)': 'From the phone (Claude Code)', 'Balas agen yang selesai dari HP': 'Reply to finished agents from the phone', 'Agen menunggu balasanmu sebelum benar-benar berhenti': 'The agent waits for your reply before it really stops',
+  'Tunggu balasan': 'Wait for a reply', 'dtk': 's', 'Terima perintah dari HP': 'Take commands from the phone', 'Dikirim saat agen selesai bekerja': 'Sent when the agent finishes working', 'Temukan sesi Claude yang sudah berjalan': 'Find Claude sessions already running', 'Sesi yang aktif 30 menit terakhir muncul sebagai diam. Hanya dibaca di komputer ini': 'Sessions active in the last 30 minutes show as idle. Read on this computer only',
+  'Izinkan yang serupa': 'Allow similar', 'Di HP: setujui sekali, lalu alat dan pola yang sama lolos 10 menit di sesi itu. Permintaan berisiko selalu ditanya lagi.': 'On the phone: approve once and the same tool and pattern pass for 10 minutes in that session. Risky requests are always asked again.',
+  'Apa yang sampai ke HP, dan yang sedang berjalan.': 'What reaches the phone, and what is running now.', 'Ke HP': 'To the phone',
+  'Izin dan pertanyaan': 'Permissions and questions', 'Agen menunggu jawabanmu; terminal tetap bisa menjawab': 'The agent waits for your answer; the terminal can still answer', 'Selalu': 'Always',
+  'Agen selesai': 'Agent finished', 'Atur balasan': 'Reply settings', 'Suara dan getar': 'Sound and vibration', 'Mengikuti pengaturan notifikasi aplikasi di HP': "Follows the app's notification settings on the phone",
+  'Ikon di menu bar': 'Menu bar icon', 'Ikon di tray': 'Tray icon', 'Ikonnya berubah selama ada yang menunggu jawaban HP': 'The icon changes while something waits for the phone',
+  'Menunggu jawaban': 'Waiting for an answer', 'Sesi agen aktif': 'Active agent sessions',
+  'kode dari admin': 'code from your admin', 'tersimpan (isi untuk ganti)': 'saved (type to replace)',
+  'agent-bridge tidak berjalan': 'agent-bridge is not running', 'Belum ada HP': 'No phone yet', 'Pindai QR dari aplikasi di HP.': 'Scan the QR from the phone app.',
+  'tersambung': 'connected', 'online': 'online', 'offline': 'offline', 'Pasangkan ulang': 'Pair again',
+  'HP bisa tersambung dari mana saja': 'The phone can connect from anywhere', 'Relay: tersambung': 'Relay: connected', 'Relay: terputus': 'Relay: disconnected',
+  'Ditemukan: {0}. Hook dipasang dengan cadangan file lama.': 'Found: {0}. Hooks are installed with a backup of the old file.', 'Terhubung: {0}': 'Connected: {0}',
+  'Belum ada agen terpasang di komputer ini (Claude Code, Codex CLI, Gemini CLI).': 'No agent installed on this computer yet (Claude Code, Codex CLI, Gemini CLI).',
+  'Terpasang: {0}': 'Paired: {0}',
+  'Buka sesi agen baru. Permintaan izin dan pertanyaan muncul di HP. Aplikasi ini jalan sendiri di {0} dan menyala lagi setelah komputer dinyalakan ulang.': 'Open a new agent session. Permission requests and questions show up on the phone. This app runs by itself in the {0} and starts again after a restart.',
+  'menu bar': 'menu bar', 'area notifikasi (tray)': 'notification area (tray)',
+  'tidak ditemukan di komputer ini': 'not found on this computer', 'Terhubung · {0}': 'Connected · {0}', 'Dilepas · {0}': 'Removed · {0}', 'Hubungkan': 'Connect', 'Lepas': 'Remove',
+  'Terhubung: {0}. Berlaku di sesi agen baru. ': 'Connected: {0}. Applies to new agent sessions. ',
+  'Tersimpan. Pasangkan ulang HP supaya alamat Wi-Fi ikut di QR.': 'Saved. Pair the phone again so the Wi-Fi address is in the QR.',
+  'Lupakan HP ini? HP harus dipasangkan ulang.': 'Forget this phone? It will have to be paired again.',
+  'berlaku {0}': 'valid {0}', 'kode habis, buat lagi': 'code expired, make a new one',
+  'Tersimpan. Pasangkan ulang HP kalau relay baru dinyalakan.': 'Saved. Pair the phone again if the relay was just turned on.', 'Tersimpan': 'Saved',
+  'Mencari…': 'Searching…', 'belum dipasang': 'not installed', 'Pasang di WSL': 'Install in WSL', 'Tidak ada distro WSL': 'No WSL distros', 'Terpasang: {0} ': 'Installed: {0} ', 'Dilepas': 'Removed',
+  'Skrip dibuat di {0} (lihat cara-pakai.txt)': 'Script made in {0} (see cara-pakai.txt)',
+  'Kartu selesai muncul di HP; balas langsung dari kartunya': 'A finished card shows on the phone; reply right from it', 'Kartu selesai muncul di HP': 'A finished card shows on the phone',
+  '{0} menunggu jawaban HP': '{0} waiting for the phone', 'Versi {0}': 'Version {0}',
+};
+let lang = root.lang === 'en' ? 'en' : 'id';
+const T = (s) => (lang === 'en' && EN[s] !== undefined ? EN[s] : s);
+const F = (s, ...a) => T(s).replace(/\{(\d)\}/g, (_, i) => a[i]);
+function translate() {
+  root.lang = lang;
+  document.title = T('Pengaturan agent-bridge');
+  for (const el of all('[data-t]')) el.textContent = T(el.dataset.t);
+  for (const el of all('[data-ta]')) { const v = T(el.dataset.ta); if (el.tagName === 'IMG') el.alt = v; else el.setAttribute('aria-label', v); }
+}
+
 async function api(path, body) {
   const opt = { headers: { 'X-UI-Key': K } };
   if (body !== undefined) { opt.method = 'POST'; opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
@@ -146,52 +491,151 @@ async function api(path, body) {
   return r.json();
 }
 function say(id, text, err) { const m = $(id); m.textContent = text || ''; m.className = 'msg' + (err ? ' err' : ''); }
-function dot(on) { return '<span class="dot ' + (on ? 'on' : 'off') + '"></span>'; }
+function dot(cls) { return '<span class="dot ' + cls + '"></span>'; }
 function esc(s) { return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+const ICON = (id) => '<svg class="i"><use href="#' + id + '"/></svg>';
 
-let codeUntil = 0, typing = false;
+// Pages: a vertical tab list, arrows move, like Tepi's SideList
+let page = '', mulaiShown = false;
+function go(p, focusTab) {
+  page = p;
+  for (const b of all('#nav [role=tab]')) {
+    const on = b.dataset.page === p;
+    b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1;
+    $('pg-' + b.dataset.page).classList.toggle('hide', !on);
+    if (on && focusTab) b.focus();
+  }
+  $('main').scrollTop = 0;
+}
+$('nav').addEventListener('click', (e) => { const b = e.target.closest('[role=tab]'); if (b) go(b.dataset.page); });
+$('nav').addEventListener('keydown', (e) => {
+  const tabs = all('#nav [role=tab]').filter((b) => !b.classList.contains('hide'));
+  let i = tabs.findIndex((b) => b.dataset.page === page);
+  if (e.key === 'ArrowDown' || e.key === 'ArrowRight') i = (i + 1) % tabs.length;
+  else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') i = (i - 1 + tabs.length) % tabs.length;
+  else if (e.key === 'Home') i = 0;
+  else if (e.key === 'End') i = tabs.length - 1;
+  else return;
+  e.preventDefault(); go(tabs[i].dataset.page, true);
+});
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-go]'); if (!b) return;
+  go(b.dataset.go);
+  if (b.dataset.focus) { const t = $(b.dataset.focus); t.focus(); t.closest('.row').scrollIntoView({ block: 'center' }); }
+});
+
+// Segmented choices: theme, language (kept by the app, so the next port remembers)
+function seg(id, value, pick) {
+  const g = $(id);
+  const paint = (v) => { for (const b of g.children) { const on = b.dataset.v === v; b.setAttribute('aria-checked', on); b.tabIndex = on ? 0 : -1; } };
+  paint(value);
+  g.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { paint(b.dataset.v); pick(b.dataset.v); } });
+  g.addEventListener('keydown', (e) => {
+    const bs = Array.from(g.children); let i = bs.findIndex((b) => b.getAttribute('aria-checked') === 'true');
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') i = (i + 1) % bs.length;
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') i = (i - 1 + bs.length) % bs.length;
+    else return;
+    e.preventDefault(); bs[i].focus(); paint(bs[i].dataset.v); pick(bs[i].dataset.v);
+  });
+}
+const savePrefs = () => api('/api/prefs', { theme: root.dataset.theme, lang }).catch(() => {});
+seg('themeSeg', root.dataset.theme || 'system', (v) => { root.dataset.theme = v; savePrefs(); });
+seg('langSeg', lang, (v) => { lang = v; translate(); agentsKey = ''; if (lastStatus) paint(lastStatus); savePrefs(); });
+
+let codeUntil = 0, typing = false, lastStatus = null, agentsKey = '';
 async function refresh() {
   let d;
-  try { d = await api('/api/status'); } catch (e) { $('status').textContent = 'agent-bridge tidak berjalan'; return; }
+  try { d = await api('/api/status'); } catch (e) { $('status').textContent = T('agent-bridge tidak berjalan'); return; }
+  lastStatus = d; paint(d);
+}
+
+function paint(d) {
   const s = d.status;
-  const linked = s.agents.filter((a) => a.Linked).map((a) => a.Label);
-  $('status').innerHTML =
-    dot(s.paired && s.online) + 'HP: ' + (s.paired ? esc(s.device || 'tersambung') + (s.online ? ' · online' : ' · offline') : 'belum dipasangkan') + '<br>' +
-    (s.relayOn ? dot(s.relayUp) + 'Relay: ' + (s.relayUp ? 'tersambung' : 'terputus' + (s.relayErr ? ' (' + esc(s.relayErr) + ')' : '')) + '<br>' : '') +
-    dot(linked.length > 0) + 'Agen: ' + (linked.length ? esc(linked.join(', ')) : 'belum ada yang terhubung') + '<br>' +
-    'Menunggu jawaban: ' + s.pending + ' · sesi aktif: ' + s.sessions;
-  $('errors').textContent = (s.errors || []).join(' · ');
-  $('phoneLine').textContent = s.paired ? 'Terpasang: ' + (s.device || 'HP') : 'Belum ada HP';
+  if (d.version) $('ver').textContent = 'agent-bridge ' + d.version;
+  const todo = s.agents.filter((a) => a.Present && !a.Linked);
+  const done = s.agents.filter((a) => a.Present && a.Linked);
+  const ready = s.paired && !todo.length && !s.notInstalled;
+
+  // First status: land on Mulai while setup is not done
+  if (!page) {
+    mulaiShown = !ready;
+    go(mulaiShown ? 'mulai' : 'hp');
+  }
+  mulaiShown = mulaiShown || !ready;
+  $('tab-mulai').classList.toggle('hide', !mulaiShown);
+
+  // Problems
+  $('notInst').hidden = !s.notInstalled;
+  const errs = s.errors || [];
+  $('errors').textContent = errs.join(' · ');
+  $('errBox').hidden = errs.length === 0;
+  $('errBox').style.marginTop = s.notInstalled ? '10px' : '0';
+  $('alerts').hidden = !s.notInstalled && errs.length === 0;
+
+  // Phone
+  const dev = s.device || 'HP';
+  $('phoneLine').textContent = s.paired ? dev : T('Belum ada HP');
+  $('phoneSub').innerHTML = s.paired ? dot(s.online ? 'on' : 'off') + esc(T(s.online ? 'online' : 'offline')) : esc(T('Pindai QR dari aplikasi di HP.'));
   $('forgetBtn').classList.toggle('hide', !s.paired);
-  $('agents').innerHTML = s.agents.map((a) =>
-    '<div class="row"><div>' + dot(a.Linked) + esc(a.Label) + '<div class="sub">' + (a.Present ? esc(a.Note) : 'tidak ditemukan di komputer ini') + '</div></div>' +
-    '<button class="' + (a.Linked ? 'ghost' : '') + '" data-id="' + esc(a.ID) + '" data-on="' + (!a.Linked) + '">' + (a.Linked ? 'Lepas' : 'Hubungkan') + '</button></div>').join('');
+  $('pairNote').classList.toggle('hide', s.paired);
+  $('pairBtn').textContent = T(s.paired ? 'Pasangkan ulang' : 'Pasangkan HP');
+  $('pairBtn').classList.toggle('pri', !s.paired);
+  if (!d.code && codeUntil) { codeUntil = 0; qrShow(false); }
+
+  // Mulai
+  const tick = (id, on, n) => { const t = $(id); t.classList.toggle('ok', on); t.innerHTML = on ? ICON('i-check') : n; };
+  tick('num1', s.paired, '1');
+  tick('num2', done.length > 0 && !todo.length, '2');
+  tick('num3', ready, '3');
+  $('step1Sub').innerHTML = s.paired ? esc(F('Terpasang: {0}', dev)) + ' · ' + dot(s.online ? 'on' : 'off') + esc(T(s.online ? 'online' : 'offline'))
+    : esc(T('Buka aplikasi agent-bridge di HP, ketuk Pindai, arahkan ke QR.'));
+  if (s.paired && codeUntil) { codeUntil = 0; qrShow(false); }
+  // Not paired yet: the QR is simply there (a fresh one when the old code ran out)
+  if (!s.paired && !codeUntil && !s.notInstalled) showQR();
+  $('found').textContent = todo.length ? F('Ditemukan: {0}. Hook dipasang dengan cadangan file lama.', todo.map((a) => a.Label).join(', '))
+    : done.length ? F('Terhubung: {0}', done.map((a) => a.Label).join(', '))
+    : T('Belum ada agen terpasang di komputer ini (Claude Code, Codex CLI, Gemini CLI).');
+  $('allBtn').classList.toggle('hide', todo.length === 0);
+  $('doneSub').textContent = F('Buka sesi agen baru. Permintaan izin dan pertanyaan muncul di HP. Aplikasi ini jalan sendiri di {0} dan menyala lagi setelah komputer dinyalakan ulang.', T(d.os === 'darwin' ? 'menu bar' : 'area notifikasi (tray)'));
+
+  // Relay
+  $('relaySub').innerHTML = s.relayOn
+    ? dot(s.relayUp ? 'on' : 'off') + esc(T(s.relayUp ? 'Relay: tersambung' : 'Relay: terputus')) + (!s.relayUp && s.relayErr ? ' (' + esc(s.relayErr) + ')' : '')
+    : esc(T('HP bisa tersambung dari mana saja'));
+  $('bakedNote').classList.toggle('hide', !s.baked);
   if (!typing) {
     $('relayOn').checked = s.relayOn; $('relayUrl').value = s.relayUrl || '';
-    $('team').placeholder = s.hasTeam ? 'tersimpan (isi untuk ganti)' : 'kode dari admin';
+    $('team').placeholder = T(s.hasTeam ? 'tersimpan (isi untuk ganti)' : 'kode dari admin');
     $('replyOn').checked = s.replyOn; $('replyWait').value = s.replyWait;
     $('autostart').checked = d.autostart;
     $('queueOn').checked = s.queueOn;
+    $('discover').checked = s.discover;
+    $('lanOn').checked = s.lanOn;
+  }
+  $('waitRow').classList.toggle('dis', !$('replyOn').checked);
+
+  // Agents: rebuilt only when they change, so keyboard focus stays put
+  const key = JSON.stringify(s.agents);
+  if (key !== agentsKey) {
+    agentsKey = key;
+    const had = document.activeElement && document.activeElement.closest('#agents') ? document.activeElement.dataset.id : null;
+    $('agents').innerHTML = s.agents.map((a) =>
+      '<div class="row' + (a.Present || a.Linked ? '' : ' dis') + '"><span class="tile' + (a.Linked ? ' ok' : '') + '">' + ICON(a.Linked ? 'i-check' : 'i-agent') + '</span>' +
+      '<div class="txt"><div class="t">' + esc(a.Label) + '</div><div class="d">' +
+      (a.Linked ? dot('on') + esc(F('Terhubung · {0}', a.Note)) : a.Present ? esc(a.Note) : esc(T('tidak ditemukan di komputer ini'))) + '</div></div>' +
+      '<div class="ctl"><button class="btn' + (!a.Linked && a.Present ? ' pri' : '') + '" data-id="' + esc(a.ID) + '" data-on="' + (!a.Linked) + '">' + esc(T(a.Linked ? 'Lepas' : 'Hubungkan')) + '</button></div></div>').join('');
+    if (had) { const b = $('agents').querySelector('[data-id="' + CSS.escape(had) + '"]'); if (b) b.focus(); }
   }
   $('wslBox').classList.toggle('hide', d.os !== 'windows');
-  if (!d.code && codeUntil) { codeUntil = 0; $('qr').style.display = 'none'; }
-  // Steps
-  $('notInst').classList.toggle('hide', !s.notInstalled);
-  $('tick1').classList.toggle('hide', !s.paired);
-  $('step1Sub').textContent = s.paired ? 'Terpasang: ' + (s.device || 'HP') + (s.online ? ' · online' : '')
-    : 'Buka aplikasi agent-bridge di HP, ketuk Pindai, arahkan ke QR.';
-  if (s.paired && codeUntil) { codeUntil = 0; $('qr').style.display = 'none'; }
-  // Not paired yet: the QR is simply there (a fresh one when the old code ran out)
-  if (!s.paired && !codeUntil && !s.notInstalled) showQR();
-  const todo = s.agents.filter((a) => a.Present && !a.Linked);
-  const done = s.agents.filter((a) => a.Present && a.Linked);
-  $('found').textContent = todo.length ? 'Ditemukan: ' + todo.map((a) => a.Label).join(', ') + '. Hook dipasang dengan cadangan file lama.'
-    : done.length ? 'Terhubung: ' + done.map((a) => a.Label).join(', ')
-    : 'Belum ada agen terpasang di komputer ini (Claude Code, Codex CLI, Gemini CLI).';
-  $('allBtn').classList.toggle('hide', todo.length === 0);
-  $('tick2').classList.toggle('hide', !(done.length && !todo.length));
-  $('bakedNote').textContent = s.baked ? 'Relay dan kode tim sudah bawaan aplikasi. Kosongkan kode tim untuk memakai kode bawaan.' : '';
-  if (!typing) $('lanOn').checked = s.lanOn;
+
+  // Notifications
+  $('finSub').textContent = T(s.replyOn ? 'Kartu selesai muncul di HP; balas langsung dari kartunya' : 'Kartu selesai muncul di HP');
+  $('trayTitle').textContent = T(d.os === 'darwin' ? 'Ikon di menu bar' : 'Ikon di tray');
+  $('pendVal').textContent = s.pending;
+  $('sessVal').textContent = s.sessions;
+  $('pendBadge').textContent = s.pending;
+  $('pendBadge').classList.toggle('hide', !s.pending);
+  $('status').textContent = '';
 }
 
 $('agents').addEventListener('click', async (e) => {
@@ -199,90 +643,121 @@ $('agents').addEventListener('click', async (e) => {
   b.disabled = true;
   try {
     const r = await api('/api/agent', { id: b.dataset.id, on: b.dataset.on === 'true' });
-    say('agentMsg', r.ok ? (b.dataset.on === 'true' ? 'Terhubung · ' : 'Dilepas · ') + (r.msg || '') : r.error, !r.ok);
+    say('agentMsg', r.ok ? F(b.dataset.on === 'true' ? 'Terhubung · {0}' : 'Dilepas · {0}', r.msg || '') : r.error, !r.ok);
   } catch (err) { say('agentMsg', err.message, true); }
-  refresh();
+  b.disabled = false; refresh();
 });
 
+function qrShow(on) { for (const q of all('[data-qr]')) q.classList.toggle('hide', !on); }
 async function showQR() {
   codeUntil = Date.now() + 5 * 60 * 1000;
-  const r = await api('/api/pair', {});
+  let r;
+  try { r = await api('/api/pair', {}); } catch (e) { codeUntil = 0; return; }
   if (!r.ok) { codeUntil = 0; return; }
-  $('qrImg').src = r.qr; $('code').textContent = r.code; $('qr').style.display = 'block';
+  for (const i of all('[data-qrimg]')) i.src = r.qr;
+  for (const c of all('[data-code]')) c.textContent = r.code;
+  qrShow(true); countdown();
 }
-$('pairBtn').onclick = async () => { await showQR(); $('steps').scrollIntoView({ behavior: 'smooth' }); };
+for (const b of all('[data-newcode]')) b.onclick = () => showQR();
+$('pairBtn').onclick = () => showQR();
 $('allBtn').onclick = async () => {
   $('allBtn').disabled = true;
   try {
     const r = await api('/api/connect-all', {});
     const bad = Object.entries(r.failed || {}).map(([k, v]) => k + ': ' + v);
-    say('allMsg', (r.done && r.done.length ? 'Terhubung: ' + r.done.join(', ') + '. Berlaku di sesi agen baru. ' : '') + bad.join(' · '), bad.length > 0);
+    say('allMsg', (r.done && r.done.length ? F('Terhubung: {0}. Berlaku di sesi agen baru. ', r.done.join(', ')) : '') + bad.join(' · '), bad.length > 0);
   } catch (err) { say('allMsg', err.message, true); }
   $('allBtn').disabled = false; refresh();
 };
 $('lanOn').onchange = async () => {
-  await api('/api/lan', { on: $('lanOn').checked });
-  say('lanMsg', 'Tersimpan. Pasangkan ulang HP supaya alamat Wi-Fi ikut di QR.'); refresh();
+  try { await api('/api/lan', { on: $('lanOn').checked }); say('lanMsg', T('Tersimpan. Pasangkan ulang HP supaya alamat Wi-Fi ikut di QR.')); }
+  catch (err) { say('lanMsg', err.message, true); }
+  refresh();
 };
 $('forgetBtn').onclick = async () => {
-  if (!confirm('Lupakan HP ini? HP harus dipasangkan ulang.')) return;
-  await api('/api/forget', {}); refresh();
+  if (!confirm(T('Lupakan HP ini? HP harus dipasangkan ulang.'))) return;
+  try { await api('/api/forget', {}); } catch (err) { /* status shows it */ }
+  refresh();
 };
-setInterval(() => {
+function countdown() {
   if (!codeUntil) return;
   const left = Math.max(0, Math.round((codeUntil - Date.now()) / 1000));
-  $('left').textContent = left > 0 ? 'berlaku ' + Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0') : 'kode habis, buat lagi';
-  if (left === 0) { codeUntil = 0; $('qr').style.display = 'none'; }
-}, 1000);
+  const txt = left > 0 ? F('berlaku {0}', Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0')) : T('kode habis, buat lagi');
+  for (const l of all('[data-left]')) l.textContent = txt;
+  if (left === 0) { codeUntil = 0; qrShow(false); }
+}
+setInterval(countdown, 1000);
 
 for (const id of ['relayUrl', 'team', 'replyWait']) {
   $(id).addEventListener('focus', () => typing = true);
   $(id).addEventListener('blur', () => setTimeout(() => typing = false, 500));
 }
-$('relaySave').onclick = async () => {
+async function saveRelay() {
   const body = { on: $('relayOn').checked, url: $('relayUrl').value.trim() };
   if ($('team').value.trim()) body.team = $('team').value.trim();
-  const r = await api('/api/relay', body);
-  say('relayMsg', r.ok ? 'Tersimpan. Pasangkan ulang HP kalau relay baru dinyalakan.' : r.error, !r.ok);
-  $('team').value = ''; typing = false; refresh();
-};
+  let r;
+  try { r = await api('/api/relay', body); } catch (err) { r = { ok: false, error: err.message }; }
+  say('relayMsg', r.ok ? T('Tersimpan. Pasangkan ulang HP kalau relay baru dinyalakan.') : r.error, !r.ok);
+  if (r.ok) $('team').value = '';
+  typing = false; refresh();
+}
+$('relaySave').onclick = saveRelay;
+$('relayOn').onchange = saveRelay;
+for (const id of ['relayUrl', 'team']) $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') saveRelay(); });
 async function saveReply() {
-  await api('/api/reply', { on: $('replyOn').checked, wait: parseInt($('replyWait').value, 10) || 600 });
-  say('otherMsg', 'Tersimpan'); refresh();
+  try { await api('/api/reply', { on: $('replyOn').checked, wait: parseInt($('replyWait').value, 10) || 600 }); say('otherMsg', T('Tersimpan')); }
+  catch (err) { say('otherMsg', err.message, true); }
+  refresh();
 }
 $('replyOn').onchange = saveReply; $('replyWait').onchange = saveReply;
 $('queueOn').onchange = async () => {
-  await api('/api/queue', { on: $('queueOn').checked });
-  say('otherMsg', 'Tersimpan'); refresh();
+  try { await api('/api/queue', { on: $('queueOn').checked }); say('otherMsg', T('Tersimpan')); }
+  catch (err) { say('otherMsg', err.message, true); }
+  refresh();
+};
+$('discover').onchange = async () => {
+  try { await api('/api/discover', { on: $('discover').checked }); say('otherMsg', T('Tersimpan')); }
+  catch (err) { say('otherMsg', err.message, true); }
+  refresh();
 };
 $('autostart').onchange = async () => {
-  const r = await api('/api/autostart', { on: $('autostart').checked });
-  say('otherMsg', r.ok ? 'Tersimpan' : r.error, !r.ok); refresh();
+  let r;
+  try { r = await api('/api/autostart', { on: $('autostart').checked }); } catch (err) { r = { ok: false, error: err.message }; }
+  if (!r.ok) { $('autostart').checked = !$('autostart').checked; alert(r.error); }
+  refresh();
 };
 
 async function loadWsl() {
-  say('wslMsg', 'Mencari…');
-  const r = await api('/api/wsl');
+  say('wslMsg', T('Mencari…'));
+  let r;
+  try { r = await api('/api/wsl'); } catch (err) { say('wslMsg', err.message, true); return; }
   const list = r.distros || [];
   $('wsl').innerHTML = list.map((d) =>
-    '<div class="row"><div>' + dot(!!d.Linked) + esc(d.Name) + '<div class="sub">' + (d.Linked ? esc(d.Linked) : 'belum dipasang') + '</div></div>' +
-    '<button class="' + (d.Linked ? 'ghost' : '') + '" data-d="' + esc(d.Name) + '" data-on="' + (!d.Linked) + '">' + (d.Linked ? 'Lepas' : 'Pasang di WSL') + '</button></div>').join('');
-  say('wslMsg', list.length ? '' : 'Tidak ada distro WSL');
+    '<div class="row"><span class="tile' + (d.Linked ? ' ok' : '') + '">' + ICON(d.Linked ? 'i-check' : 'i-layers') + '</span>' +
+    '<div class="txt"><div class="t">' + esc(d.Name) + '</div><div class="d">' + (d.Linked ? dot('on') + esc(d.Linked) : esc(T('belum dipasang'))) + '</div></div>' +
+    '<div class="ctl"><button class="btn' + (d.Linked ? '' : ' pri') + '" data-d="' + esc(d.Name) + '" data-on="' + (!d.Linked) + '">' + esc(T(d.Linked ? 'Lepas' : 'Pasang di WSL')) + '</button></div></div>').join('');
+  say('wslMsg', list.length ? '' : T('Tidak ada distro WSL'));
 }
 $('wslFind').onclick = loadWsl;
 $('wsl').addEventListener('click', async (e) => {
   const b = e.target.closest('button'); if (!b) return;
   b.disabled = true;
-  const r = await api('/api/wsl', { distro: b.dataset.d, on: b.dataset.on === 'true' });
-  say('wslMsg', r.ok ? (r.msg ? 'Terpasang: ' + r.msg : 'Dilepas') : r.error, !r.ok);
-  loadWsl();
+  let r;
+  try { r = await api('/api/wsl', { distro: b.dataset.d, on: b.dataset.on === 'true' }); } catch (err) { r = { ok: false, error: err.message }; }
+  await loadWsl();
+  say('wslMsg', r.ok ? (r.msg ? F('Terpasang: {0} ', r.msg) : T('Dilepas')) : r.error, !r.ok);
 });
 $('sshBtn').onclick = async () => {
-  const r = await api('/api/ssh', {});
-  say('sshMsg', r.ok ? 'Skrip dibuat di ' + r.dir + ' (lihat cara-pakai.txt)' : r.error, !r.ok);
+  let r;
+  try { r = await api('/api/ssh', {}); } catch (err) { r = { ok: false, error: err.message }; }
+  say('sshMsg', r.ok ? F('Skrip dibuat di {0} (lihat cara-pakai.txt)', r.dir) : r.error, !r.ok);
 };
 
-refresh();
+translate();
+refresh().then(() => {
+  // Tray › Pasangkan HP: straight to a code
+  if (wantPair && lastStatus) { go(mulaiShown && !lastStatus.status.paired ? 'mulai' : 'hp'); if (!codeUntil) showQR(); }
+});
 setInterval(refresh, 3000);
 </script>
 </body>

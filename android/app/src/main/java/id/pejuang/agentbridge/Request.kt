@@ -64,7 +64,7 @@ class Request : Page() {
         open = it != null
         if (it == null) {
             header(getString(R.string.laptop))
-            note(getString(R.string.request_gone))
+            empty(Icon.Check, getString(R.string.request_gone), null)
             return
         }
         if (it.question) { question(it); return }
@@ -76,15 +76,15 @@ class Request : Page() {
         g.addView(text(it.detail.ifEmpty { it.key }, 13f, ink).apply {
             typeface = Typeface.MONOSPACE
             setTextIsSelectable(true)
-            setPadding(dpi(14f), dpi(12f), dpi(14f), dpi(12f))
+            setPadding(dpi(16f), dpi(14f), dpi(16f), dpi(14f))
         })
         if (it.cut) note(getString(R.string.request_cut))
         val acts = actions()
-        acts.addView(button(getString(R.string.deny), false, Icon.Close) { pc.decide(id, "deny"); finish() })
-        if (!it.cut) acts.addView(button(getString(R.string.allow), icon = Icon.Check) {
+        acts.cell(button(getString(R.string.deny), false, Icon.Close) { pc.decide(id, "deny"); finish() })
+        if (!it.cut) acts.cell(button(getString(R.string.allow), icon = Icon.Check) {
             sent = true
             startActivity(Intent(this, Confirm::class.java).putExtra(Confirm.ID, id).putExtra(Confirm.WHAT, it.key).putExtra(Confirm.SEEN, true))
-        }, beside())
+        })
         // Laptop protocol 3: the same tool and pattern for 10 minutes, this session only
         if (!it.cut && it.risk.isEmpty() && it.similar.isNotEmpty()) {
             note(getString(R.string.similar_note, it.similar))
@@ -105,14 +105,6 @@ class Request : Page() {
         }
         terminal()
     }
-
-    private fun actions(): LinearLayout {
-        val acts = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        col.addView(acts, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dpi(16f) })
-        return acts
-    }
-
-    private fun beside() = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginStart = dpi(8f) }
 
     private fun question(it: AgentAsk) {
         header(getString(R.string.agent_question, it.agent))
@@ -161,12 +153,12 @@ class Request : Page() {
             mark()
         }
         val acts = actions()
-        acts.addView(button(getString(R.string.deny), false, Icon.Close) { pc.decide(id, "deny"); finish() })
+        acts.cell(button(getString(R.string.deny), false, Icon.Close) { pc.decide(id, "deny"); finish() })
         send = button(getString(R.string.ask_send), icon = Icon.Check) {
             val map = AskState.answers(it)
             if (map != null) { pc.answer(id, map); AskState.forget(it); finish() }
         }
-        acts.addView(send, beside())
+        acts.cell(send)
         terminal()
         refresh()
     }
@@ -179,7 +171,7 @@ class Request : Page() {
         g.addView(text(it.plan.ifEmpty { it.detail }, 13f, ink).apply {
             typeface = Typeface.MONOSPACE
             setTextIsSelectable(true)
-            setPadding(dpi(14f), dpi(12f), dpi(14f), dpi(12f))
+            setPadding(dpi(16f), dpi(14f), dpi(16f), dpi(14f))
         })
         if (it.planCut) note(getString(R.string.plan_cut))
         label(getString(R.string.plan_feedback))
@@ -193,15 +185,15 @@ class Request : Page() {
         }
         form(fg, feedback)
         val acts = actions()
-        acts.addView(button(getString(R.string.plan_keep), false, Icon.Close) {
+        acts.cell(button(getString(R.string.plan_keep), false, Icon.Close) {
             pc.plan(id, false, feedback.text.toString().trim())
             finish()
         })
         // Only a plan shown whole can be approved here
-        if (!it.planCut) acts.addView(button(getString(R.string.plan_approve), icon = Icon.Check) {
+        if (!it.planCut) acts.cell(button(getString(R.string.plan_approve), icon = Icon.Check) {
             sent = true
             startActivity(Intent(this, Confirm::class.java).putExtra(Confirm.ID, id).putExtra(Confirm.WHAT, getString(R.string.plan_approve)).putExtra(Confirm.PLAN, true))
-        }, beside())
+        })
         terminal()
     }
 

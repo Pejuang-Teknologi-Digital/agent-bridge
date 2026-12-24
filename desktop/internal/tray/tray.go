@@ -105,9 +105,9 @@ func (t *Tray) ready() {
 		for {
 			select {
 			case <-pair.ClickedCh:
-				app.OpenPath(t.ui.URL() + "#pair")
+				app.OpenPage(t.ui.URL() + "#pair")
 			case <-settings.ClickedCh:
-				app.OpenPath(t.ui.URL())
+				app.OpenPage(t.ui.URL())
 			case <-t.start.ClickedCh:
 				on := !t.start.Checked()
 				if autostart.Set(on) == nil {

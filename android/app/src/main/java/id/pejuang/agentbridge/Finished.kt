@@ -9,8 +9,6 @@ import android.content.Intent
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
-import android.view.Gravity
-import android.widget.LinearLayout
 
 // Finished agent turns: system notifications
 object Finished {
@@ -87,7 +85,7 @@ class DonePage : Page() {
         waiting = d?.waiting == true
         if (d == null) {
             header(getString(R.string.laptop))
-            note(getString(R.string.done_gone))
+            empty(Icon.Check, getString(R.string.done_gone), null)
             return
         }
         Finished.cancel(this, d.id)
@@ -117,19 +115,18 @@ class DonePage : Page() {
         })
         form(g, box)
         note(getString(R.string.done_reply_note, Words.time(d.until, this)))
-        val acts = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        col.addView(acts, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dpi(16f) })
-        acts.addView(button(getString(R.string.done_stop), false, Icon.Close) {
+        val acts = actions()
+        acts.cell(button(getString(R.string.done_stop), false, Icon.Close) {
             pc.dismissDone(id)
             finish()
         })
-        acts.addView(button(getString(R.string.done_send), icon = Icon.Send) {
+        acts.cell(button(getString(R.string.done_send), icon = Icon.Send) {
             val text = typed.trim()
             if (text.isEmpty()) { toast(getString(R.string.done_reply_empty)); return@button }
             // Makes the agent act: fingerprint or screen lock first
             sent = true
             startActivity(Intent(this, Confirm::class.java).putExtra(Confirm.ID, id).putExtra(Confirm.REPLY, text).putExtra(Confirm.WHAT, text))
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginStart = dpi(8f) })
+        })
     }
 
     companion object {

@@ -45,12 +45,15 @@ namespace AgentBridge
                 bridge = new Bridge();
                 Lang.Use(bridge.C.Lang);
                 Ink.Apply(bridge.C.Light);
+                // Settings > Notifikasi: "agent finished" to the phone
+                bridge.M.DonePhone = () => bridge.C.DonePhone;
                 bridge.Start();
                 Log.Write(App.Name + " " + App.Version + " hook :" + bridge.C.HookPort + (bridge.Link.Listening ? " phone :" + bridge.Link.Port : " phone: relay only"));
                 // Starts with Windows by default (first run); later runs keep the user's choice
                 try { if (bridge.First) AutoStart.Enabled = true; else AutoStart.Refresh(); }
                 catch (Exception ex) { Log.Write("autostart: " + ex.Message); }
 
+                Island.OpenPrefs = ShowPrefs;
                 island = new Island(bridge);
                 tray = MakeTray();
                 bridge.M.Changed += () => Post(UpdateTray);
@@ -79,17 +82,41 @@ namespace AgentBridge
             catch (Exception) { }
         }
 
+        // Tepi's tray menu, trimmed: title, pair, agents, show/hide, settings, quit
+        static ContextMenuStrip TrayMenu()
+        {
+            var menu = new ContextMenuStrip { ShowCheckMargin = true, ShowImageMargin = false };
+            menu.Items.Add(new ToolStripMenuItem(App.Name) { Enabled = false });
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(new ToolStripMenuItem(Lang.T("Pasangkan HP"), null, delegate { island.StartWizard(); }));
+            menu.Items.Add(new ToolStripMenuItem(Lang.T("Hubungkan agen") + "…", null, delegate { ShowPrefs("agents"); }));
+            var hide = new ToolStripMenuItem(bridge.C.IslandHidden ? Lang.T("Tampilkan island") : Lang.T("Sembunyikan island"), null, delegate
+            {
+                island.SetHidden(!bridge.C.IslandHidden);
+                RebuildTray();
+            });
+            menu.Items.Add(hide);
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(new ToolStripMenuItem(Lang.T("Pengaturan") + "…", null, delegate { ShowPrefs(null); }));
+            menu.Items.Add(new ToolStripMenuItem(Lang.T("Keluar"), null, delegate { Application.Exit(); }));
+            MenuLook.Apply(menu);
+            return menu;
+        }
+
         static NotifyIcon MakeTray()
         {
-            var menu = new ContextMenuStrip();
-            menu.Items.Add(Lang.T("Pasangkan HP"), null, delegate { island.StartWizard(); });
-            menu.Items.Add(Lang.T("Hubungkan agen") + "…", null, delegate { ShowPrefs(); });
-            menu.Items.Add(Lang.T("Pengaturan"), null, delegate { ShowPrefs(); });
-            menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add(Lang.T("Keluar"), null, delegate { Application.Exit(); });
-            var t = new NotifyIcon { Text = App.Name, Icon = Brand.Tray(null), ContextMenuStrip = menu, Visible = true };
+            var t = new NotifyIcon { Text = App.Name, Icon = Brand.Tray(null), ContextMenuStrip = TrayMenu(), Visible = true };
             t.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) island.TogglePanel(); };
             return t;
+        }
+
+        // Language or theme changed, or the island hidden: fresh labels and colours
+        public static void RebuildTray()
+        {
+            if (tray == null) return;
+            var old = tray.ContextMenuStrip;
+            tray.ContextMenuStrip = TrayMenu();
+            if (old != null) old.Dispose();
         }
 
         static void UpdateTray()
@@ -106,14 +133,23 @@ namespace AgentBridge
             if (old != null) old.Dispose();
         }
 
-        public static void ShowPrefs()
+        // One settings window; page: "akun", "agents", "messages" or null for the last one
+        public static void ShowPrefs(string page)
         {
-            if (prefs != null && !prefs.IsDisposed) { prefs.Activate(); return; }
-            prefs = new Prefs(bridge, () => island.StartWizard());
+            if (prefs != null && !prefs.IsDisposed)
+            {
+                if (page != null) prefs.Open(page, true);
+                if (prefs.WindowState == FormWindowState.Minimized) prefs.WindowState = FormWindowState.Normal;
+                prefs.Activate();
+                return;
+            }
+            prefs = new Prefs(bridge, page, Repaint, RebuildTray);
             prefs.FormClosed += delegate { prefs = null; };
             prefs.Show();
             prefs.Activate();
         }
+
+        public static void ShowPrefs() { ShowPrefs(null); }
 
         public static void Repaint() { if (island != null) island.Kick(); }
 

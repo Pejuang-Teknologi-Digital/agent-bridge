@@ -79,7 +79,8 @@ abstract class Page : Activity() {
         if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false)
         window.setSoftInputMode(window.attributes.softInputMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_STATE or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         col = Column(this, dpi(20f), dpi(MAX_W)).apply { setPadding(0, dpi(12f), 0, dpi(40f)) }
-        lane = Lane(this).apply { id = android.R.id.list; addView(col) }
+        // Short pages can centre themselves (stage)
+        lane = Lane(this).apply { id = android.R.id.list; isFillViewport = true; addView(col) }
         val root = LinearLayout(this)
         // Old Android focuses fields by itself
         if (Build.VERSION.SDK_INT < 28) root.isFocusableInTouchMode = true
@@ -141,6 +142,8 @@ abstract class Page : Activity() {
         val heard = heard(all)?.tag
         lane.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
         col.removeAllViews()
+        // A stage may have changed them
+        col.setPadding(col.paddingLeft, dpi(12f), col.paddingRight, dpi(40f))
         build()
         lane.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
         if (lane.isLaidOut) lane.scrollTo(0, y)
@@ -559,8 +562,94 @@ abstract class Page : Activity() {
 
     protected fun toast(msg: String) = android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_SHORT).show()
 
+    // Lone buttons under the groups: full width, same size everywhere
     protected fun addButton(view: View, top: Float = 16f) {
-        col.addView(view, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dpi(top) })
+        col.addView(view, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dpi(top) })
+    }
+
+    // Two or three buttons side by side, equal widths
+    protected fun actions(top: Float = 16f): LinearLayout {
+        val acts = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        col.addView(acts, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dpi(top) })
+        return acts
+    }
+
+    protected fun LinearLayout.cell(v: View) = addView(v, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { if (childCount > 0) marginStart = dpi(8f) })
+
+    // Big button at the foot of a stage; secondary ones are plain text
+    protected fun cta(label: String, primary: Boolean = true, icon: Icon? = null, onClick: () -> Unit): TextView = button(label, primary, icon, onClick).apply {
+        textSize = 16f
+        minHeight = dpi(52f)
+        setPadding(dpi(20f), dpi(12f), dpi(20f), dpi(12f))
+        background = if (primary) ripple(GradientDrawable().apply { setColor(ink); cornerRadius = dp(16f) }) else ripple(null, 16f)
+        ring(16f, if (primary) paper else ink)
+    }
+
+    // Centred screen for setup and waiting: badge, title, one line, buttons at the foot.
+    // Returns the middle (extra content) and the foot (buttons, top to bottom).
+    protected fun stage(icon: Icon, over: String?, title: String, why: String, done: Int = 0, of: Int = 0): Pair<LinearLayout, LinearLayout> {
+        setTitle(title)
+        col.setPadding(col.paddingLeft, dpi(16f), col.paddingRight, dpi(16f))
+        col.addView(View(this), LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+        val mid = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dpi(4f), dpi(24f), dpi(4f), dpi(8f))
+        }
+        mid.addView(badge(icon), LinearLayout.LayoutParams(dpi(80f), dpi(80f)))
+        if (of > 1) mid.addView(Steps(this, done, of, ink), LinearLayout.LayoutParams(dpi(28f) * of + dpi(6f) * (of - 1), dpi(6f)).apply { topMargin = dpi(24f) })
+        fun put(v: TextView, top: Float) = mid.addView(v.apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dpi(top) })
+        if (!over.isNullOrEmpty()) put(text(over, 13f, sub, bold = true).apply { letterSpacing = 0.02f }, if (of > 1) 12f else 24f)
+        put(heading(text(title, 26f, ink, bold = true)).apply { letterSpacing = -0.01f }, if (over.isNullOrEmpty()) 24f else 8f)
+        if (why.isNotEmpty()) put(text(why, 15f, sub).apply { setLineSpacing(0f, 1.2f) }, 8f)
+        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        mid.addView(body, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        col.addView(mid, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        col.addView(View(this), LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+        val foot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(foot, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dpi(24f) })
+        return body to foot
+    }
+
+    // Foot buttons stack with an 8 dp gap
+    protected fun LinearLayout.stack(v: View) = addView(v, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { if (childCount > 0) topMargin = dpi(8f) })
+
+    // Black tile like the island, white sign: same in light and dark
+    protected fun badge(icon: Icon, size: Float = 80f) = ImageView(this).apply {
+        setImageDrawable(IconDrawable(icon, Color.WHITE, dpi(size * 0.42f)))
+        scaleType = ImageView.ScaleType.CENTER
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        background = GradientDrawable().apply { setColor(Color.BLACK); cornerRadius = dp(size * 0.3f); setStroke(maxOf(1, dpi(1f)), withAlpha(Color.WHITE, 40)) }
+    }
+
+    // Empty list: sign and words in the middle of a group
+    protected fun empty(icon: Icon, title: String, detail: String?) {
+        val g = group()
+        g.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dpi(24f), dpi(24f), dpi(24f), dpi(24f))
+            addView(View(context).apply { background = IconDrawable(icon, ink, dpi(48f), fill, dp(16f)); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO },
+                LinearLayout.LayoutParams(dpi(48f), dpi(48f)))
+            addView(text(title, 16f, ink, bold = true).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dpi(12f) })
+            if (!detail.isNullOrEmpty()) addView(small(detail).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dpi(4f) })
+        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+    }
+
+    // Small rounded state label; tone: 0 quiet, 1 busy (green), 2 needs you (orange)
+    protected fun chip(s: String, tone: Int = 0) = text(s, 12f, ink, bold = true).apply {
+        val dark = card != Color.WHITE
+        val c = when (tone) {
+            1 -> if (dark) Color.rgb(52, 199, 89) else Color.rgb(36, 128, 58)
+            2 -> if (dark) Color.rgb(255, 159, 10) else Color.rgb(170, 78, 0)
+            else -> sub
+        }
+        setTextColor(c)
+        maxLines = 1
+        gravity = Gravity.CENTER
+        minHeight = dpi(24f)
+        setPadding(dpi(10f), dpi(3f), dpi(10f), dpi(3f))
+        background = GradientDrawable().apply { setColor(if (tone == 0) fill else withAlpha(c, if (dark) 40 else 30)); cornerRadius = dp(12f) }
     }
 
     protected fun ripple(content: GradientDrawable?, radius: Float = 0f) = RippleDrawable(ColorStateList.valueOf(withAlpha(ink, 40)), content,
@@ -587,6 +676,25 @@ abstract class Page : Activity() {
 
 private class Under(context: Context) : LinearLayout(context) {
     init { orientation = VERTICAL }
+}
+
+// One bar per step, filled when done (Tepi's setup)
+@android.annotation.SuppressLint("ViewConstructor")
+private class Steps(context: Context, private val done: Int, private val of: Int, private val ink: Int) : View(context) {
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
+
+    override fun onDraw(c: Canvas) {
+        val gap = height.toFloat()
+        val each = (width - gap * (of - 1)) / of
+        for (i in 0 until of) {
+            val x = if (layoutDirection == LAYOUT_DIRECTION_RTL) width - (i + 1) * each - i * gap else i * (each + gap)
+            p.color = ink
+            p.alpha = if (i < done) 255 else 46
+            c.drawRoundRect(x, 0f, x + each, gap, gap / 2, gap / 2, p)
+        }
+    }
 }
 
 // Readable width, centred on wide screens

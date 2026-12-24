@@ -1,185 +1,764 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Threading;
 using System.Windows.Forms;
 
 namespace AgentBridge
 {
-    // Small settings window: agents, phone, and "Lanjutan" (relay, team code, Wi-Fi, reply, queue, autostart, language, theme)
-    class Prefs : Form
+    // Settings in Tepi's window (sidebar, page header, grouped rows), three pages only:
+    // HP dan akun, Agen coding, Notifikasi. Layout constants are Tepi's PrefsWindow ones.
+    class Prefs : KitWindow
     {
-        readonly Bridge br;
-        readonly Action pair;
-        readonly FlowLayoutPanel body = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, Padding = new Padding(14) };
-        Label status;
+        public static readonly string[] Pages = { "akun", "agents", "messages" };
+        static readonly string[] Titles = { "HP dan akun", "Agen coding", "Notifikasi" };
+        static readonly string[] Notes =
+        {
+            "Pasangkan HP untuk menyetujui izin dan membalas agen dari mana saja.",
+            "Hubungkan agen di PC ini supaya izin dan hasilnya muncul di island dan HP.",
+            "Atur kabar dari agen di PC dan di HP.",
+        };
+        static readonly char[] Glyphs = { '\uE8EA', Ink.IcoTerminal, Ink.IcoBell };
 
-        public Prefs(Bridge bridge, Action startPair)
+        // Tepi: sidebar 220, content column inset 28, groups 22 apart; column capped and centred
+        const float SideW = 220, Inset = 28, ColumnMax = 720, GroupGap = 22;
+        public const float MinW = 860;
+
+        readonly Bridge br;
+        readonly Action repaint, relabel;
+        readonly SideList side;
+        readonly SmoothPanel content = new SmoothPanel { AutoScroll = true };
+        readonly List<Control> column = new List<Control>();
+        readonly System.Windows.Forms.Timer pulse = new System.Windows.Forms.Timer { Interval = 1000 };
+        readonly Dictionary<string, string> agentNote = new Dictionary<string, string>();
+        KitVeil veil;
+        string page;
+        Action tick;
+        float y;
+        bool placed, pairing;
+        string wslNote;
+
+        public string Page { get { return page; } }
+        // For the harness layout checks
+        public Control Content { get { return content; } }
+        public IList<Control> Column { get { return column; } }
+
+        public Prefs(Bridge bridge, string first, Action repaint, Action relabel)
         {
             br = bridge;
-            pair = startPair;
+            this.repaint = repaint ?? delegate { };
+            this.relabel = relabel ?? delegate { };
+            page = Array.IndexOf(Pages, first) >= 0 ? first : Pages[0];
             Text = App.Name + " · " + Lang.T("Pengaturan");
-            Font = new Font("Segoe UI", 9.5f);
-            AutoScaleMode = AutoScaleMode.Dpi;
-            ClientSize = new Size(470, 640);
-            MinimumSize = new Size(420, 400);
-            StartPosition = FormStartPosition.CenterScreen;
-            Icon = Brand.Tray(null);
-            Controls.Add(body);
-            Build();
+            FormBorderStyle = FormBorderStyle.Sizable;
+            StartPosition = FormStartPosition.Manual;
+            side = new SideList(this);
+            side.Picked += id => Open(id, true);
+            content.BackColor = KitInk.Window;
+            content.Resize += delegate { Arrange(); };
+            Controls.Add(content);
+            Controls.Add(side);
+            pulse.Tick += delegate { if (tick != null) tick(); };
         }
 
-        Label Head(string text)
+        protected override void OnHandleCreated(EventArgs e)
         {
-            var l = new Label { Text = text, AutoSize = true, Font = new Font("Segoe UI Semibold", 11f), Margin = new Padding(0, 14, 0, 6) };
-            body.Controls.Add(l);
-            return l;
+            base.OnHandleCreated(e);
+            if (!placed)
+            {
+                // First open: centred on the screen under the pointer, never past its work area
+                placed = true;
+                var wa = Screen.FromPoint(Cursor.Position).WorkingArea;
+                int w = Math.Min((int)(980 * Ui), wa.Width - 40), h = Math.Min((int)(700 * Ui), wa.Height - 40);
+                // Narrower than this clips row text (harness checks 860 and 980 at 100-200 %)
+                MinimumSize = new Size(Math.Min((int)(MinW * Ui), w), Math.Min((int)(420 * Ui), h));
+                Bounds = new Rectangle(wa.X + (wa.Width - w) / 2, wa.Y + (wa.Height - h) / 2, w, h);
+            }
+            Relayout();
+            pulse.Start();
         }
 
-        Label Note(string text, Color? c = null)
+        protected override void OnResize(EventArgs e)
         {
-            var l = new Label { Text = text, AutoSize = true, MaximumSize = new Size(420, 0), ForeColor = c ?? SystemColors.GrayText, Margin = new Padding(0, 2, 0, 4) };
-            body.Controls.Add(l);
-            return l;
+            base.OnResize(e);
+            Place();
         }
 
-        FlowLayoutPanel Row()
+        void Place()
         {
-            var p = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 2, 0, 2) };
-            body.Controls.Add(p);
-            return p;
+            int sw = (int)(SideW * Ui);
+            side.SetBounds(0, 0, sw, ClientSize.Height);
+            content.SetBounds(sw, 0, Math.Max(1, ClientSize.Width - sw), ClientSize.Height);
         }
 
-        static Button Btn(string text, Action act)
+        // Scale, language or theme changed: colours and page again
+        public override void Relayout()
         {
-            var b = new Button { Text = text, AutoSize = true, Margin = new Padding(6, 0, 0, 0) };
-            b.Click += delegate { act(); };
-            return b;
+            BackColor = KitInk.Window;
+            content.BackColor = KitInk.Window;
+            Text = App.Name + " · " + Lang.T("Pengaturan");
+            if (IsHandleCreated) Native.DarkFrame(Handle, !Ink.Light);
+            Place();
+            side.Invalidate();
+            Fill(page);
         }
 
-        CheckBox Check(string text, bool on, Action<bool> set)
+        public void Open(string id, bool animate)
         {
-            var c = new CheckBox { Text = text, AutoSize = true, Checked = on, Margin = new Padding(0, 3, 0, 3) };
-            c.CheckedChanged += delegate { set(c.Checked); };
-            body.Controls.Add(c);
+            if (Array.IndexOf(Pages, id) < 0) return;
+            if (id != page) pairing = false;
+            page = id;
+            side.Select(id);
+            var v = animate ? KitVeil.Begin(content, veil) : null;
+            Fill(id);
+            if (v != null) { veil = v; v.Play(0.2f, 6 * Ui); }
+        }
+
+        void Fill(string id)
+        {
+            content.SuspendLayout();
+            tick = null;
+            var old = new List<Control>();
+            foreach (Control c in content.Controls) if (!(c is KitVeil)) old.Add(c);
+            foreach (var c in old) c.Dispose();
+            column.Clear();
+            content.AutoScrollPosition = Point.Empty;
+            y = 22 * Ui;
+            int at = Array.IndexOf(Pages, id);
+            Head(Lang.T(Titles[at]), Lang.T(Notes[at]), Glyphs[at]);
+            if (id == "akun") PhonePage();
+            else if (id == "agents") AgentsPage();
+            else NotifyPage();
+            // Bottom breathing room for the scroll range
+            Add(new Panel { Height = (int)(8 * Ui), BackColor = Color.Transparent }, 0);
+            content.ResumeLayout();
+            Arrange();
+        }
+
+        // Centred column; captions sit under the row text
+        void Arrange()
+        {
+            float s = Ui;
+            int cw = content.ClientSize.Width;
+            int colW = (int)Math.Max(240 * s, Math.Min(cw - 2 * Inset * s, ColumnMax * s));
+            int x0 = Math.Max((int)(Inset * s), (cw - colW) / 2);
+            foreach (var c in column)
+            {
+                int indent = c.Tag is int ? (int)c.Tag : 0;
+                c.SetBounds(x0 + indent, c.Top, colW - indent, c.Height);
+                var g = c as KitGroup;
+                if (g != null) Stack(g);
+            }
+        }
+
+        void Stack(KitGroup g)
+        {
+            float s = Ui;
+            int top = 0;
+            foreach (Control r in g.Controls)
+            {
+                r.SetBounds(0, top, g.Width, r.Height);
+                top += r.Height;
+                var row = r as KitRow;
+                if (row != null && row.Field != null)
+                    row.Field.Location = new Point(row.Width - row.Field.Width - (int)(16 * s), (row.Height - row.Field.Height) / 2);
+            }
+            if (g.Height != top) g.Height = top;
+            g.Invalidate();
+        }
+
+        T Add<T>(T c, int indent) where T : Control
+        {
+            c.Tag = indent;
+            c.Top = (int)y + content.AutoScrollPosition.Y;
+            content.Controls.Add(c);
+            column.Add(c);
+            y += c.Height;
             return c;
         }
 
-        void Rebuild()
+        void Head(string title, string note, char glyph)
         {
-            body.SuspendLayout();
-            body.Controls.Clear();
-            Build();
-            body.ResumeLayout();
+            Add(new PageHeader { Title = title, Note = note, Glyph = glyph, Height = (int)(52 * Ui) }, 0);
+            y += 24 * Ui;
         }
 
-        void Build()
+        void Caption(string text)
         {
-            Head(Lang.T("Agen"));
+            Add(new CaptionLine { Text = text, Height = (int)(20 * Ui) }, (int)(16 * Ui));
+            y += 6 * Ui;
+        }
+
+        KitGroup Group(params Control[] rows)
+        {
+            var g = new KitGroup();
+            int h = 0;
+            foreach (var r in rows) { if (r == null) continue; g.Controls.Add(r); h += r.Height; }
+            g.Height = h;
+            Add(g, 0);
+            y += GroupGap * Ui;
+            return g;
+        }
+
+        KitRow Row(string title, string detail, Control field, char glyph)
+        {
+            var row = new KitRow { Title = title, Detail = detail ?? "", Field = field, Glyph = glyph };
+            row.Height = (int)((row.Detail.Length > 0 ? 62 : 52) * Ui);
+            if (field != null)
+            {
+                if (string.IsNullOrEmpty(field.AccessibleName)) field.AccessibleName = title;
+                row.Controls.Add(field);
+            }
+            return row;
+        }
+
+        // Two detail lines: taller row
+        KitRow Tall(KitRow row)
+        {
+            row.DetailLines = 2;
+            row.Height = (int)(80 * Ui);
+            return row;
+        }
+
+        KitSwitch Switch(bool on, Action<bool> set)
+        {
+            var sw = new KitSwitch { Size = new Size((int)(46 * Ui), (int)(26 * Ui)), Checked = on };
+            if (set != null) sw.CheckedChanged += delegate { set(sw.Checked); };
+            return sw;
+        }
+
+        KitButton Button(string text, bool primary, Action act)
+        {
+            var f = Ink.Text(12.5f * Ui);
+            var b = new KitButton { Text = text, Primary = primary, Font = f };
+            b.Size = new Size(TextRenderer.MeasureText(text, f).Width + (int)(32 * Ui), (int)(30 * Ui));
+            if (act != null) b.Click += delegate { act(); };
+            return b;
+        }
+
+        KitField Field(bool secret, string cue, string value)
+        {
+            var f = new KitField(Ui, secret, cue, 256) { Size = new Size((int)(260 * Ui), (int)(30 * Ui)) };
+            f.Box.Text = value ?? "";
+            return f;
+        }
+
+        // Pages
+
+        void PhonePage()
+        {
+            float s = Ui;
+            var link = br.Link;
+            bool paired = link != null && link.IsPaired;
+            Caption(Lang.T("HP"));
+            if (paired)
+            {
+                var state = Row(Lang.T("HP dipasangkan"), PhoneLine(link), Button(Lang.T("Lupakan HP"), false, () =>
+                {
+                    link.Forget();
+                    br.M.Refresh();
+                    pairing = false;
+                    Fill(page);
+                }), '\uE8EA');
+                state.DetailColor = link.Online ? KitInk.Positive : Color.Empty;
+                KitRow again = null;
+                if (!pairing)
+                    again = Row(Lang.T("Pasangkan HP lain"), Lang.T("HP lama berhenti menerima izin dan kabar"), Button(Lang.T("Pasangkan"), false, () => { pairing = true; Fill(page); }), '\uE8B8');
+                Group(state, again);
+                tick += () =>
+                {
+                    if (!link.IsPaired) { Fill(page); return; }
+                    string d = PhoneLine(link);
+                    var c = link.Online ? KitInk.Positive : Color.Empty;
+                    if (d == state.Detail && c == state.DetailColor) return;
+                    state.Detail = d;
+                    state.DetailColor = c;
+                    state.Invalidate();
+                };
+            }
+            if (!paired || pairing)
+            {
+                if (paired) Caption(Lang.T("Pasangkan HP lain"));
+                var card = new PairCard(this, br) { Height = (int)(372 * s) };
+                card.Done += () => { pairing = false; Fill(page); };
+                Group(card);
+                tick += card.Tick;
+            }
+            RelayRows();
+        }
+
+        string PhoneLine(PhoneLink link)
+        {
+            string who = link.Device.Length > 0 ? link.Device : Lang.T("HP");
+            return who + " · " + (link.Online ? Lang.T("HP tersambung") : Lang.T("HP terputus"));
+        }
+
+        void RelayRows()
+        {
+            Caption(Lang.T("Koneksi"));
+            bool guard = false;
+            var relay = Switch(br.C.RelayOn, null);
+            var url = Field(false, PhoneRelay.Example, br.C.RelayUrl);
+            var team = Field(true, Lang.T("8-128 karakter"), Bridge.TeamCode);
+            KitRow state = null;
+            DateTime holdUntil = DateTime.MinValue;
+            Action save = () =>
+            {
+                string err = br.SaveRelay(relay.Checked, url.Box.Text, team.Box.Text);
+                state.Detail = err ?? Lang.T("Tersimpan") + " · " + br.RelayStatus;
+                state.DetailColor = err != null ? KitInk.Negative : KitInk.Positive;
+                state.Invalidate();
+                holdUntil = DateTime.UtcNow.AddSeconds(4);
+                if (err != null && relay.Checked != br.C.RelayOn) { guard = true; relay.Checked = br.C.RelayOn; guard = false; }
+            };
+            relay.CheckedChanged += delegate { if (!guard) save(); };
+            url.Submit = save;
+            team.Submit = save;
+            state = Row(Lang.T("Status relay"), br.RelayStatus, Button(Lang.T("Simpan"), true, save), '\0');
+            Group(
+                Row(Lang.T("Sambung dari mana saja (relay)"), Baked.Has ? Lang.T("Relay & kode tim bawaan build ini") : Lang.T("HP tersambung lewat internet, tidak cuma Wi-Fi"), relay, Ink.IcoGlobe),
+                Row(Lang.T("Alamat relay"), "", url, '\0'),
+                Row(Lang.T("Kode tim"), "", team, '\0'),
+                state,
+                Row(Lang.T("Juga lewat Wi-Fi yang sama"), Lang.T("Lebih cepat saat HP dan PC satu jaringan"), Switch(br.C.LanOn, br.SetLan), Ink.IcoWifi));
+            tick += () =>
+            {
+                if (DateTime.UtcNow < holdUntil) return;
+                string d = br.RelayStatus;
+                Color was = state.DetailColor;
+                if (d == state.Detail && was.IsEmpty) return;
+                state.Detail = d;
+                state.DetailColor = Color.Empty;
+                state.Invalidate();
+            };
+        }
+
+        void AgentsPage()
+        {
+            Caption(Lang.T("Agen di PC ini"));
+            var rows = new List<Control>();
             foreach (var a in br.Agents())
             {
-                var row = Row();
-                row.Controls.Add(new Label { Text = a.Label, Width = 170, AutoSize = false, Height = 26, TextAlign = ContentAlignment.MiddleLeft });
-                string st = a.Linked ? Lang.T("terhubung") : a.Present ? Lang.T("belum") : Lang.T("tidak ada");
-                row.Controls.Add(new Label { Text = st, Width = 90, AutoSize = false, Height = 26, TextAlign = ContentAlignment.MiddleLeft, ForeColor = a.Linked ? Color.SeaGreen : SystemColors.GrayText });
-                string id = a.Id;
-                if (a.Linked) row.Controls.Add(Btn(Lang.T("Lepas"), () => { br.Disconnect(id); Rebuild(); }));
-                else if (a.Present) row.Controls.Add(Btn(Lang.T("Hubungkan"), () => { Say(br.Connect(id)); Rebuild(); }));
+                string id = a.Id, note;
+                agentNote.TryGetValue(id, out note);
+                var b = Button(a.Linked ? Lang.T("Lepas") : Lang.T("Hubungkan"), !a.Linked && a.Present, null);
+                b.Enabled = a.Present || a.Linked;
+                b.Click += delegate
+                {
+                    agentNote.Remove(id);
+                    if (a.Linked) br.Disconnect(id);
+                    else
+                    {
+                        string err = br.Connect(id);
+                        if (err != null) agentNote[id] = err;
+                    }
+                    BeginInvoke((Action)(() => Fill(page)));
+                };
+                var row = Row(a.Label, note ?? (a.Linked ? Lang.T("terhubung") : a.Present ? Lang.T("belum terhubung") : Lang.T("tidak terpasang di PC ini")), b, Ink.IcoTerminal);
+                row.DetailColor = note != null ? KitInk.Negative : a.Linked ? KitInk.Positive : Color.Empty;
+                rows.Add(row);
             }
-            var wsl = Row();
-            wsl.Controls.Add(new Label { Text = Lang.T("Claude di WSL"), Width = 170, AutoSize = false, Height = 26, TextAlign = ContentAlignment.MiddleLeft });
-            wsl.Controls.Add(Btn(Lang.T("Cari WSL"), FindWsl));
-            wsl.Controls.Add(Btn(Lang.T("Skrip SSH"), () =>
+            KitRow wsl = null;
+            KitButton find = null;
+            find = Button(Lang.T("Cari distro"), false, () =>
             {
-                try { string dir = AgentSsh.Make(br.C.HookPort, br.C.HookToken); System.Diagnostics.Process.Start("explorer.exe", "\"" + dir + "\""); }
-                catch (Exception ex) { Say(ex.Message); }
-            }));
-            status = Note("");
-
-            Head(Lang.T("HP"));
-            Note(br.Link.IsPaired ? Lang.T("HP dipasangkan") + (br.Link.Device.Length > 0 ? ": " + br.Link.Device : "") + " · " + (br.Link.Online ? Lang.T("HP tersambung") : Lang.T("HP terputus")) : Lang.T("HP belum dipasangkan"), SystemColors.ControlText);
-            var phone = Row();
-            phone.Controls.Add(Btn(Lang.T("Pasangkan HP"), () => { pair(); }));
-            if (br.Link.IsPaired) phone.Controls.Add(Btn(Lang.T("Lupakan HP"), () => { br.Link.Forget(); br.M.Refresh(); Rebuild(); }));
-
-            Head(Lang.T("Lanjutan"));
-            var relayOn = new CheckBox { Text = Lang.T("Pakai relay (HP dari mana saja)"), AutoSize = true, Checked = br.C.RelayOn };
-            body.Controls.Add(relayOn);
-            Note(Lang.T("Alamat relay"), SystemColors.ControlText);
-            var url = new TextBox { Width = 400, Text = br.C.RelayUrl };
-            SetCue(url, PhoneRelay.Example);
-            body.Controls.Add(url);
-            Note(Lang.T("Kode tim"), SystemColors.ControlText);
-            var team = new TextBox { Width = 400, Text = Bridge.TeamCode, UseSystemPasswordChar = true };
-            body.Controls.Add(team);
-            var save = Row();
-            var relayNote = new Label { AutoSize = true, Text = br.RelayStatus, ForeColor = SystemColors.GrayText, Padding = new Padding(8, 6, 0, 0) };
-            save.Controls.Add(Btn(Lang.T("Simpan relay"), () =>
+                find.Enabled = false;
+                wsl.Detail = Lang.T("Mencari…");
+                wsl.DetailColor = Color.Empty;
+                wsl.Invalidate();
+                new Thread(() =>
+                {
+                    string text;
+                    try
+                    {
+                        var list = AgentWsl.Distros();
+                        if (list.Count == 0) text = Lang.T("Tidak ada distro WSL");
+                        else
+                        {
+                            var msgs = new List<string>();
+                            foreach (var d in list)
+                            {
+                                string done;
+                                string err = AgentWsl.Install(d, out done);
+                                msgs.Add(d + ": " + (err ?? done ?? Lang.T("terhubung")));
+                            }
+                            text = string.Join(" · ", msgs.ToArray());
+                        }
+                    }
+                    catch (Exception ex) { text = Fmt.OneLine(ex.Message, 120); }
+                    try
+                    {
+                        BeginInvoke((Action)(() =>
+                        {
+                            wslNote = text;
+                            if (wsl.IsDisposed) return;
+                            wsl.Detail = text;
+                            wsl.Invalidate();
+                            find.Enabled = true;
+                        }));
+                    }
+                    catch (InvalidOperationException) { }
+                }) { IsBackground = true }.Start();
+            });
+            wsl = Tall(Row(Lang.T("Agen di WSL"), wslNote ?? Lang.T("Pasang hook di setiap distro WSL yang punya agen"), find, Ink.IcoTerminal));
+            rows.Add(wsl);
+            KitRow ssh = null;
+            ssh = Row(Lang.T("Agen lewat SSH"), Lang.T("Skrip untuk agen di mesin lain lewat ssh -R"), Button(Lang.T("Buat skrip"), false, () =>
             {
-                string err = br.SaveRelay(relayOn.Checked, url.Text, team.Text);
-                relayNote.Text = err ?? Lang.T("Tersimpan");
-                relayNote.ForeColor = err != null ? Color.Firebrick : Color.SeaGreen;
-            }));
-            save.Controls.Add(relayNote);
-            if (Baked.Has) Note("Relay & kode tim bawaan build ini.");
+                try
+                {
+                    string dir = AgentSsh.Make(br.C.HookPort, br.C.HookToken);
+                    System.Diagnostics.Process.Start("explorer.exe", "\"" + dir + "\"");
+                }
+                catch (Exception ex) { ssh.Detail = Fmt.OneLine(ex.Message, 120); ssh.DetailColor = KitInk.Negative; ssh.Invalidate(); }
+            }), Ink.IcoOpen);
+            rows.Add(ssh);
+            rows.Add(Row(Lang.T("Temukan sesi Claude yang sudah berjalan"), Lang.T("Sesi yang dibuka sebelum Agent Bridge jalan ikut muncul"), Switch(br.C.Discover, br.SetDiscover), Ink.IcoRefresh));
+            Group(rows.ToArray());
 
-            Check(Lang.T("Juga lewat Wi-Fi yang sama (lebih cepat)"), br.C.LanOn, br.SetLan);
-            Check(Lang.T("Antrean perintah dari HP"), br.C.QueueOn, br.SetQueue);
-            Check(Lang.T("Balas agen dari HP (tahan Stop)"), br.C.ReplyOn, br.SetReply);
-            var wait = Row();
-            wait.Controls.Add(new Label { Text = Lang.T("Tunggu balasan (detik)"), AutoSize = true, Padding = new Padding(0, 6, 0, 0) });
-            var secs = new NumericUpDown { Minimum = AgentReply.WaitMin, Maximum = AgentReply.WaitMax, Value = Math.Max(AgentReply.WaitMin, Math.Min(AgentReply.WaitMax, br.C.ReplyWait)), Width = 80, Increment = 30 };
-            secs.ValueChanged += delegate { br.SetReplyWait((int)secs.Value); };
-            wait.Controls.Add(secs);
+            Caption(Lang.T("Dari HP"));
+            var wait = new KitSlider
+            {
+                Minimum = AgentReply.WaitMin,
+                Maximum = AgentReply.WaitMax,
+                Step = 60,
+                Value = AgentReply.Wait(br.C.ReplyWait),
+                ShowValue = true,
+                Format = v => (v / 60) + " " + Lang.T("mnt"),
+                Size = new Size((int)(270 * Ui), (int)(30 * Ui)),
+                Enabled = br.C.ReplyOn,
+            };
+            wait.Changed += v => br.SetReplyWait(v);
+            Group(
+                Row(Lang.T("Tunggu balasan dari HP saat agen selesai"), Lang.T("Agen menahan Stop dan menunggu perintah berikutnya dari HP"), Switch(br.C.ReplyOn, on => { br.SetReply(on); wait.Enabled = on; }), '\uE8BD'),
+                Row(Lang.T("Batas tunggu balasan"), "", wait, '\0'),
+                Tall(Row(Lang.T("Antrean perintah dari HP"), Lang.T("Perintah dari HP masuk antrean saat agen sibuk dan dikirim begitu agen siap lagi"), Switch(br.C.QueueOn, br.SetQueue), '\uE8FD')),
+                Tall(Row(Lang.T("Izinkan sejenis"), Lang.T("Tombol \"Sejenis\" di kartu izin meloloskan perintah yang mirip selama 10 menit, di PC maupun HP"), null, Ink.IcoTimer)));
+
+            Caption(Lang.T("Umum"));
             bool auto = false;
             try { auto = AutoStart.Enabled; } catch (Exception) { }
-            Check(Lang.T("Jalan saat Windows mulai"), auto, on => { try { AutoStart.Enabled = on; } catch (Exception ex) { Say(ex.Message); } });
-            Check(Lang.T("Tema terang"), br.C.Light, on => { br.C.Light = on; br.C.Save(); Ink.Apply(on); Program.Repaint(); });
-            var lang = Row();
-            lang.Controls.Add(new Label { Text = Lang.T("Bahasa"), AutoSize = true, Padding = new Padding(0, 6, 8, 0) });
-            var pick = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 140 };
-            pick.Items.AddRange(new object[] { "Indonesia", "English" });
-            pick.SelectedIndex = br.C.Lang == "en" ? 1 : 0;
-            pick.SelectedIndexChanged += delegate
+            KitRow start = null;
+            start = Row(Lang.T("Jalan saat Windows mulai"), "", Switch(auto, on =>
             {
-                br.C.Lang = pick.SelectedIndex == 1 ? "en" : "id";
+                try { AutoStart.Enabled = on; }
+                catch (Exception ex) { start.Detail = Fmt.OneLine(ex.Message, 120); start.DetailColor = KitInk.Negative; start.Height = (int)(62 * Ui); Arrange(); }
+            }), Ink.IcoBolt);
+            var lang = new KitPopup { Items = new[] { "Indonesia", "English" }, Font = Ink.Text(12.5f * Ui) };
+            lang.Selected = br.C.Lang == "en" ? 1 : 0;
+            lang.Size = new Size((int)(150 * Ui), (int)(30 * Ui));
+            lang.Changed += i =>
+            {
+                br.C.Lang = i == 1 ? "en" : "id";
                 br.C.Save();
                 Lang.Use(br.C.Lang);
-                Text = App.Name + " · " + Lang.T("Pengaturan");
-                BeginInvoke((Action)Rebuild);
-                Program.Repaint();
+                relabel();
+                repaint();
+                BeginInvoke((Action)Relayout);
             };
-            lang.Controls.Add(pick);
-            Note(App.Name + " " + App.Version + " · " + Config.Dir);
-        }
-
-        void Say(string msg)
-        {
-            if (status == null || string.IsNullOrEmpty(msg)) return;
-            status.Text = msg;
-            status.ForeColor = Color.Firebrick;
-        }
-
-        void FindWsl()
-        {
-            var list = AgentWsl.Distros();
-            if (list.Count == 0) { Say("WSL: " + Lang.T("tidak ada")); return; }
-            var msgs = new System.Collections.Generic.List<string>();
-            foreach (var d in list)
+            var theme = new KitSegmented { Items = new[] { Lang.T("Gelap"), Lang.T("Terang") }, Size = new Size((int)(180 * Ui), (int)(30 * Ui)) };
+            theme.Selected = br.C.Light ? 1 : 0;
+            theme.Changed += i =>
             {
-                string done;
-                string err = AgentWsl.Install(d, out done);
-                msgs.Add(d + ": " + (err ?? done ?? Lang.T("terhubung")));
-            }
-            Rebuild();
-            status.Text = string.Join("\n", msgs.ToArray());
-            status.ForeColor = SystemColors.ControlText;
+                br.C.Light = i == 1;
+                br.C.Save();
+                Ink.Apply(br.C.Light);
+                repaint();
+                relabel();
+                BeginInvoke((Action)Relayout);
+            };
+            Group(start, Row(Lang.T("Bahasa"), "", lang, Ink.IcoGlobe), Row(Lang.T("Tema"), "", theme, Ink.IcoSun));
         }
 
-        [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
-        static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr w, string l);
-
-        static void SetCue(TextBox box, string cue)
+        void NotifyPage()
         {
-            box.HandleCreated += delegate { SendMessage(box.Handle, 0x1501, (IntPtr)1, cue); };
+            var c = br.C;
+            Caption(Lang.T("Agen selesai"));
+            Group(
+                Row(Lang.T("Kabari di PC"), Lang.T("Kartu di island saat agen selesai atau berhenti"), Switch(c.DoneToast, on => { c.DoneToast = on; c.Save(); }), '\uE7F4'),
+                Row(Lang.T("Kabari di HP"), Lang.T("Notifikasi ke HP yang dipasangkan"), Switch(c.DonePhone, on => { c.DonePhone = on; c.Save(); }), '\uE8EA'));
+            Caption(Lang.T("Island"));
+            Group(
+                Tall(Row(Lang.T("Kabar di island"), Lang.T("File, clipboard, balasan dan antrean yang masuk dari HP muncul sebentar di island"), Switch(c.ToastOn, on => { c.ToastOn = on; c.Save(); repaint(); }), KitRow.MarkGlyph)),
+                Row(Lang.T("Suara agen"), Lang.T("Saat agen minta izin atau selesai"), Switch(c.SoundOn, on => { c.SoundOn = on; c.Save(); }), Ink.IcoVol2),
+                Tall(Row(Lang.T("Senyap saat layar penuh"), Lang.T("Island sembunyi saat game atau video layar penuh; kartu izin tetap muncul"), Switch(c.QuietFull, on => { c.QuietFull = on; c.Save(); repaint(); }), Ink.IcoQuiet)));
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) pulse.Dispose();
+            base.Dispose(disposing);
+        }
+
+        // Pieces
+
+        // Tile, title, one line of note (Tepi PageHeader)
+        class PageHeader : Control
+        {
+            public string Title = "", Note = "";
+            public char Glyph;
+
+            public PageHeader()
+            {
+                SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                var g = e.Graphics;
+                var w = FindForm() as KitWindow;
+                float s = w != null ? w.Ui : 1;
+                g.Clear(KitInk.Window);
+                KitInk.Smooth(g);
+                var tile = new RectangleF(0, 0, 52 * s, 52 * s);
+                using (var path = Ink.Round(tile, 15 * s))
+                using (var b = new SolidBrush(KitInk.Group)) g.FillPath(b, path);
+                KitInk.Draw(g, Glyph.ToString(), Ink.Icons(22 * s), KitInk.Text, tile, ContentAlignment.MiddleCenter);
+                KitInk.Draw(g, Title, Ink.Display(24 * s), KitInk.Text, new RectangleF(68 * s, -1 * s, Width - 68 * s, 32 * s), ContentAlignment.MiddleLeft);
+                KitInk.Draw(g, Note, Ink.Text(13 * s), KitInk.Sub, new RectangleF(68 * s, 31 * s, Width - 68 * s, 20 * s), ContentAlignment.MiddleLeft);
+            }
+        }
+
+        class CaptionLine : Control
+        {
+            public CaptionLine()
+            {
+                SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                var w = FindForm() as KitWindow;
+                float s = w != null ? w.Ui : 1;
+                e.Graphics.Clear(KitInk.Window);
+                KitInk.Draw(e.Graphics, Text, Ink.SmallSemi(12 * s), KitInk.Sub, new RectangleF(0, 0, Width, Height), ContentAlignment.MiddleLeft);
+            }
+        }
+
+        // Pairing card: QR, code, countdown and steps, all centred
+        class PairCard : Panel
+        {
+            readonly Prefs w;
+            readonly Bridge br;
+            KitQr qr;
+            readonly KitButton fresh;
+            string code, error;
+            public event Action Done;
+
+            public PairCard(Prefs w, Bridge br)
+            {
+                this.w = w;
+                this.br = br;
+                SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+                BackColor = KitInk.Group;
+                fresh = w.Button(Lang.T("Kode baru"), false, New);
+                Controls.Add(fresh);
+                New();
+            }
+
+            void New()
+            {
+                if (qr != null) { Controls.Remove(qr); qr.Dispose(); qr = null; }
+                error = null;
+                string link = null;
+                try
+                {
+                    if (br.Link == null) error = Lang.T("Bridge belum jalan");
+                    else link = br.NewPairLink(out code);
+                }
+                catch (Exception ex) { error = Fmt.OneLine(ex.Message, 120); }
+                if (link != null)
+                {
+                    int side = (int)(184 * w.Ui);
+                    qr = new KitQr(link) { Size = new Size(side, side) };
+                    string mine = code;
+                    qr.StillValid = () => br.Link.Code == mine;
+                    Controls.Add(qr);
+                }
+                PerformLayout();
+                Invalidate();
+            }
+
+            public void Tick()
+            {
+                var link = br.Link;
+                if (IsDisposed || link == null) return;
+                // Code taken by a phone before it ran out: paired
+                if (code != null && link.IsPaired && link.Code == null && DateTime.UtcNow < link.CodeUntilUtc)
+                {
+                    code = null;
+                    var h = Done;
+                    if (h != null) h();
+                    return;
+                }
+                if (code != null && link.Code != code) { New(); return; }
+                Invalidate();
+            }
+
+            protected override void OnLayout(LayoutEventArgs e)
+            {
+                base.OnLayout(e);
+                float s = w.Ui;
+                if (qr != null) qr.Location = new Point((Width - qr.Width) / 2, (int)(22 * s));
+                fresh.Location = new Point((Width - fresh.Width) / 2, Height - fresh.Height - (int)(20 * s));
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                var g = e.Graphics;
+                float s = w.Ui;
+                g.Clear(KitInk.Group);
+                KitInk.Smooth(g);
+                float top = (22 + 184 + 16) * s;
+                if (error != null)
+                {
+                    KitInk.Draw(g, error, Ink.Text(13 * s), KitInk.Negative, new RectangleF(16 * s, 90 * s, Width - 32 * s, 24 * s), ContentAlignment.MiddleCenter);
+                    return;
+                }
+                var link = br.Link;
+                KitInk.Draw(g, code ?? "", Ink.Mono(20 * s), KitInk.Text, new RectangleF(0, top, Width, 30 * s), ContentAlignment.MiddleCenter);
+                int left = link == null ? 0 : Math.Max(0, (int)(link.CodeUntilUtc - DateTime.UtcNow).TotalSeconds);
+                string where = br.RelayUsable ? Lang.T("lewat relay, dari mana saja") : Lang.T("HP harus di Wi-Fi yang sama");
+                KitInk.Draw(g, Lang.F("Berlaku {0}:{1:00} · {2}", left / 60, left % 60, where), Ink.Text(12 * s), KitInk.Sub, new RectangleF(16 * s, top + 32 * s, Width - 32 * s, 20 * s), ContentAlignment.MiddleCenter);
+                TextRenderer.DrawText(g, Lang.T("Buka app Agent Bridge di HP, ketuk Pasangkan, lalu pindai kode ini."), Ink.Text(12.5f * s),
+                    Rectangle.Round(new RectangleF(24 * s, top + 56 * s, Width - 48 * s, 40 * s)), KitInk.Text,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+            }
+        }
+
+        // Tepi sidebar: brand, page rows with a sliding pill, about lines at the foot
+        class SideList : Control
+        {
+            readonly Prefs w;
+            int sel, hot = -1;
+            readonly Spring pill = new Spring(0, 300, 30, 0.002f);
+            readonly Glide hoverFade = new Glide(0.07f);
+            readonly Func<float, bool> step;
+            public event Action<string> Picked;
+
+            public SideList(Prefs w)
+            {
+                this.w = w;
+                step = Step;
+                SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
+                TabStop = true;
+                AccessibleRole = AccessibleRole.List;
+                sel = Math.Max(0, Array.IndexOf(Pages, w.page));
+                pill.Snap(sel);
+            }
+
+            float S { get { return w.Ui; } }
+            float RowTop(int i) { return (72 + i * 34) * S; }
+            RectangleF RowRect(float i) { return new RectangleF(12 * S, (72 + i * 34) * S, Width - 24 * S, 32 * S); }
+
+            public void Select(string id)
+            {
+                int i = Array.IndexOf(Pages, id);
+                if (i < 0 || i == sel) return;
+                sel = i;
+                pill.Tune(300 / (Anim.Pace * Anim.Pace), 0.9f);
+                pill.Target = i;
+                if (!IsHandleCreated || Anim.Reduced) { pill.Snap(i); Invalidate(); }
+                else KitMotion.Run(step);
+            }
+
+            bool Step(float dt)
+            {
+                if (IsDisposed) return false;
+                pill.Step(dt);
+                bool more = hoverFade.Step(dt);
+                Invalidate();
+                return more || !pill.Settled;
+            }
+
+            int At(Point p)
+            {
+                for (int i = 0; i < Pages.Length; i++) if (RowRect(i).Contains(p)) return i;
+                return -1;
+            }
+
+            protected override void OnMouseMove(MouseEventArgs e)
+            {
+                base.OnMouseMove(e);
+                int i = At(e.Location);
+                if (i == hot) return;
+                if (i >= 0) hoverFade.Value = 0;
+                hot = i;
+                hoverFade.Target = i >= 0 ? 1 : 0;
+                Cursor = i >= 0 ? Cursors.Hand : Cursors.Default;
+                KitMotion.Run(step);
+            }
+
+            protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hot = -1; hoverFade.Target = 0; KitMotion.Run(step); }
+
+            protected override void OnMouseDown(MouseEventArgs e)
+            {
+                KitInk.ByMouse = true;
+                base.OnMouseDown(e);
+                int i = At(e.Location);
+                if (i >= 0) Pick(i);
+            }
+
+            void Pick(int i)
+            {
+                if (i < 0 || i >= Pages.Length) return;
+                var h = Picked;
+                if (h != null) h(Pages[i]);
+            }
+
+            protected override bool IsInputKey(Keys key) { return key == Keys.Up || key == Keys.Down || base.IsInputKey(key); }
+
+            protected override void OnKeyDown(KeyEventArgs e)
+            {
+                base.OnKeyDown(e);
+                KitInk.ByMouse = false;
+                if (e.KeyCode == Keys.Up) Pick(sel - 1);
+                else if (e.KeyCode == Keys.Down) Pick(sel + 1);
+            }
+
+            protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+            protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                var g = e.Graphics;
+                float s = S;
+                g.Clear(KitInk.Side);
+                KitInk.Smooth(g);
+                // Brand: the island pill and the name
+                var mark = new RectangleF(22 * s, 26 * s, 26 * s, 12 * s);
+                using (var path = Ink.Round(mark, 6 * s))
+                using (var b = new SolidBrush(Ink.Light ? Color.Black : Color.FromArgb(255, 10, 10, 12))) g.FillPath(b, path);
+                if (!Ink.Light)
+                    using (var path = Ink.Round(mark, 6 * s))
+                    using (var pen = new Pen(Color.FromArgb(60, 255, 255, 255), 1f)) g.DrawPath(pen, path);
+                using (var dot = new SolidBrush(Color.FromArgb(255, 90, 210, 130))) g.FillEllipse(dot, mark.Right - 9 * s, mark.Y + 3.5f * s, 5 * s, 5 * s);
+                KitInk.Draw(g, App.Name, Ink.Semi(14.5f * s), KitInk.Text, new RectangleF(58 * s, 18 * s, Width - 66 * s, 28 * s), ContentAlignment.MiddleLeft);
+
+                if (hot >= 0 && hot != sel && hoverFade.Value > 0)
+                    using (var path = Ink.Round(RowRect(hot), 10 * s))
+                    using (var b = new SolidBrush(Ink.Mix(KitInk.Side, KitInk.Hover, 0.6f * hoverFade.Value))) g.FillPath(b, path);
+                using (var path = Ink.Round(RowRect(pill.Value), 10 * s))
+                using (var b = new SolidBrush(KitInk.Hover)) g.FillPath(b, path);
+                if (Focused && ShowFocusCues && !KitInk.ByMouse)
+                    using (var path = Ink.Round(RectangleF.Inflate(RowRect(sel), 1.5f, 1.5f), 11 * s))
+                    using (var pen = new Pen(KitInk.Text, 1.6f)) g.DrawPath(pen, path);
+                for (int i = 0; i < Pages.Length; i++)
+                {
+                    var r = RowRect(i);
+                    float near = Ease.Clamp01(1 - Math.Abs(pill.Value - i));
+                    var ink = Ink.Mix(KitInk.Sub, KitInk.Text, Math.Max(near, i == hot ? hoverFade.Value : 0));
+                    KitInk.Draw(g, Glyphs[i].ToString(), Ink.Icons(14 * s), ink, new RectangleF(r.X + 6 * s, r.Y, 24 * s, r.Height), ContentAlignment.MiddleCenter);
+                    KitInk.Draw(g, Lang.T(Titles[i]), Ink.Text(13 * s), ink, new RectangleF(r.X + 38 * s, r.Y, r.Width - 44 * s, r.Height), ContentAlignment.MiddleLeft);
+                }
+
+                // About, at the foot
+                float foot = Height - 58 * s;
+                using (var pen = new Pen(KitInk.Line, 1f)) g.DrawLine(pen, 20 * s, foot, Width - 20 * s, foot);
+                KitInk.Draw(g, App.Name + " " + App.Version, Ink.Text(12 * s), KitInk.Sub, new RectangleF(20 * s, foot + 8 * s, Width - 40 * s, 18 * s), ContentAlignment.MiddleLeft);
+                KitInk.Draw(g, Lang.T("Tampilan berbasis Tepi · MIT"), Ink.Small(11 * s), KitInk.Faint, new RectangleF(20 * s, foot + 27 * s, Width - 40 * s, 16 * s), ContentAlignment.MiddleLeft);
+            }
         }
     }
 }

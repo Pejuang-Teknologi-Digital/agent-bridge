@@ -14,7 +14,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strconv"
+	"strings"
 	"time"
 
 	qrcode "github.com/skip2/go-qrcode"
@@ -119,10 +121,16 @@ func (u *UI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'")
-		io.WriteString(w, pageHTML)
+		io.WriteString(w, pageFor(loadPrefs()))
 	case "/api/status":
 		st := a.Status()
-		writeJSON(w, map[string]any{"ok": true, "status": st, "autostart": autostart.Enabled(), "os": runtime.GOOS, "code": a.Link.Code()})
+		writeJSON(w, map[string]any{"ok": true, "status": st, "autostart": autostart.Enabled(), "os": runtime.GOOS, "code": a.Link.Code(), "version": version()})
+	case "/api/prefs":
+		if err := savePrefs(uiPrefs{Theme: str("theme"), Lang: str("lang")}); err != nil {
+			fail(err)
+			return
+		}
+		writeJSON(w, map[string]any{"ok": true})
 	case "/api/pair":
 		code, link := a.Pair()
 		png, err := qrcode.Encode(link, qrcode.Medium, 320)
@@ -175,6 +183,9 @@ func (u *UI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/api/queue":
 		a.SetQueue(boolean("on"))
 		writeJSON(w, map[string]any{"ok": true})
+	case "/api/discover":
+		a.SetDiscover(boolean("on"))
+		writeJSON(w, map[string]any{"ok": true})
 	case "/api/autostart":
 		if err := autostart.Set(boolean("on")); err != nil {
 			fail(err)
@@ -216,6 +227,96 @@ func (u *UI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// Version is set at build time (-ldflags "-X agentbridge/internal/app.Version=1.2.3"); else the module version.
+var Version = "0.1.0"
+
+func version() string {
+	if Version != "" {
+		return Version
+	}
+	if bi, ok := debug.ReadBuildInfo(); ok && bi.Main.Version != "" && bi.Main.Version != "(devel)" {
+		return bi.Main.Version
+	}
+	return "dev"
+}
+
+// uiPrefs: the page's own look, kept beside config.json (the page's port, and so its browser storage, changes every run).
+type uiPrefs struct {
+	Theme string `json:"theme"` // system, dark, light
+	Lang  string `json:"lang"`  // id, en
+}
+
+func prefsFile() string { return filepath.Join(config.Dir(), "ui.json") }
+
+func (p uiPrefs) clean() uiPrefs {
+	if p.Theme != "dark" && p.Theme != "light" {
+		p.Theme = "system"
+	}
+	if p.Lang != "en" {
+		p.Lang = "id"
+	}
+	return p
+}
+
+func loadPrefs() uiPrefs {
+	var p uiPrefs
+	if b, err := os.ReadFile(prefsFile()); err == nil {
+		json.Unmarshal(b, &p)
+	}
+	return p.clean()
+}
+
+func savePrefs(p uiPrefs) error {
+	b, _ := json.Marshal(p.clean())
+	if err := os.MkdirAll(config.Dir(), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(prefsFile(), b, 0o600)
+}
+
+// pageHead is the page's root tag; theme and language go in before it is served (no flash).
+const pageHead = `<html lang="id" data-theme="system">`
+
+func pageFor(p uiPrefs) string {
+	p = p.clean()
+	return strings.Replace(pageHTML, pageHead, `<html lang="`+p.Lang+`" data-theme="`+p.Theme+`">`, 1)
+}
+
+// OpenPage shows the settings page. On Windows it opens as its own app window in Edge or Chrome
+// (--app: no tabs or address bar); elsewhere, or when neither is found, in the default browser.
+func OpenPage(url string) {
+	if exe := appBrowser(); exe != "" {
+		c := exec.Command(exe, "--app="+url, "--window-size=980,700")
+		c.Env = os.Environ()
+		if err := c.Start(); err == nil {
+			go c.Wait()
+			return
+		}
+	}
+	OpenPath(url)
+}
+
+func appBrowser() string {
+	if runtime.GOOS != "windows" {
+		return ""
+	}
+	var bases []string
+	for _, v := range []string{"ProgramFiles(x86)", "ProgramFiles", "LocalAppData"} {
+		if d := os.Getenv(v); d != "" {
+			bases = append(bases, d)
+		}
+	}
+	for _, rel := range []string{`Microsoft\Edge\Application\msedge.exe`, `Google\Chrome\Application\chrome.exe`} {
+		for _, b := range bases {
+			p := filepath.Join(b, rel)
+			if st, err := os.Stat(p); err == nil && !st.IsDir() {
+				return p
+			}
+		}
+	}
+	return ""
 }
 
 // OpenPath opens a URL or folder with the OS default handler.

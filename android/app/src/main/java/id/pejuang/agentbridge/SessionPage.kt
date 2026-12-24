@@ -39,11 +39,13 @@ class SessionPage : Page() {
         val r = run()
         if (r == null) {
             header(project.ifEmpty { getString(R.string.laptop) })
-            note(getString(R.string.session_gone))
+            empty(Icon.Code, getString(R.string.session_gone), null)
             return
         }
         header(r.project.ifEmpty { r.agent })
-        note(listOf(r.agent, state(this, r.state), r.activity).filter { it.isNotEmpty() }.joinToString(" · "))
+        // What it does now, with the same state chip as Home
+        val top = group()
+        row(top, r.agent.ifEmpty { getString(R.string.laptop) }, r.activity.ifEmpty { null }, chip(state(this, r.state), tone(r.state)), Icon.Code, key = "session.state")
         val now = System.currentTimeMillis()
         val rules = r.similar.filter { it.second > now }
         if (rules.isNotEmpty()) {
@@ -94,11 +96,20 @@ class SessionPage : Page() {
         // Same cap as the desktop
         private const val QUEUE_MAX = 5
 
+        // Chip colour: 1 busy, 2 needs you, 0 quiet
+        fun tone(s: String) = when (s) {
+            "working" -> 1
+            "waiting" -> 2
+            else -> 0
+        }
+
         fun state(c: Context, s: String) = when (s) {
             "working" -> c.getString(R.string.state_working)
             "waiting" -> c.getString(R.string.state_waiting)
             "done" -> c.getString(R.string.state_done)
             "ready" -> c.getString(R.string.state_ready)
+            // Restored after a desktop restart: commands wait for the session's next use
+            "idle" -> c.getString(R.string.state_idle)
             else -> s
         }
     }

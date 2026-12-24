@@ -1,5 +1,5 @@
 # Writes src\BuildDefaults.cs from AB_RELAY_URL and AB_TEAM_CODE (CI secrets). Values are never printed.
-# Both absent: empty defaults, the app asks in Settings > Lanjutan.
+# Both absent: empty defaults, the app asks in Settings > HP dan akun.
 param([string]$Out)
 $enc = New-Object System.Text.UTF8Encoding($false)
 function B64([string]$name) {
@@ -23,4 +23,4 @@ namespace AgentBridge
 [System.IO.File]::WriteAllText($Out, $text.Replace("`r`n", "`n"), $enc)
 if ($relay -ne '' -and $team -ne '') { Write-Output 'Bawaan tim: relay + kode tim tertanam (rahasiakan exe ini).' }
 elseif ($relay -ne '' -or $team -ne '') { Write-Output 'Peringatan: hanya salah satu dari AB_RELAY_URL / AB_TEAM_CODE yang diisi; bawaan tim tidak aktif.' }
-else { Write-Output 'Bawaan tim: kosong (isi relay di Pengaturan > Lanjutan).' }
+else { Write-Output 'Bawaan tim: kosong (isi relay di Pengaturan > HP dan akun).' }

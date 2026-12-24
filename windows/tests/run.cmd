@@ -7,10 +7,10 @@ if not exist "%ROOT%build" mkdir "%ROOT%build"
 if not exist "%ROOT%src\BuildDefaults.cs" call "%ROOT%build.cmd" --defaults-only
 set FILES=
 for %%F in ("%ROOT%src\*.cs") do (
-  if /i not "%%~nF"=="Program" if /i not "%%~nF"=="Island" if /i not "%%~nF"=="Prefs" set FILES=!FILES! "%%F"
+  if /i not "%%~nF"=="Program" set FILES=!FILES! "%%F"
 )
 "%FW%\csc.exe" /nologo /target:exe /platform:x64 /warn:4 /out:"%ROOT%build\Harness.exe" ^
   /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll /r:System.Security.dll ^
-  "%~dp0Harness.cs" !FILES!
+  "%~dp0Harness.cs" "%~dp0PrefsSmoke.cs" "%~dp0IslandSmoke.cs" !FILES!
 if errorlevel 1 exit /b 1
 "%ROOT%build\Harness.exe"

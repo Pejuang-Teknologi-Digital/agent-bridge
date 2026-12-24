@@ -129,6 +129,8 @@ namespace AgentBridge
         public bool ReplyOn { get { return Bool("replyOn", false); } set { Set("replyOn", value); } }
         public int ReplyWait { get { return Int("replyWait", AgentReply.WaitDefault); } set { Set("replyWait", value); } }
         public bool QueueOn { get { return Bool("queueOn", true); } set { Set("queueOn", value); } }
+        // Claude Code sessions that started before this app: transcript tails, read-only, local
+        public bool Discover { get { return Bool("discover", true); } set { Set("discover", value); } }
         public bool RelayOn { get { return Bool("relayOn", Baked.Has); } set { Set("relayOn", value); } }
         public string RelayUrl { get { return Str("relayUrl", Baked.RelayUrl); } set { Set("relayUrl", value); } }
         // Windows island only: LAN listener for the phone (off by default when the team relay is baked in)
@@ -136,6 +138,13 @@ namespace AgentBridge
         public string Lang { get { return Str("lang", "id"); } set { Set("lang", value); } }
         public bool Light { get { return Bool("light", false); } set { Set("light", value); } }
         public bool WizardDone { get { return Bool("wizardDone", false); } set { Set("wizardDone", value); } }
+        // Windows island only: Settings > Notifikasi, and the island hidden from the tray
+        public bool ToastOn { get { return Bool("toastOn", true); } set { Set("toastOn", value); } }
+        public bool DoneToast { get { return Bool("doneToast", true); } set { Set("doneToast", value); } }
+        public bool DonePhone { get { return Bool("donePhone", true); } set { Set("donePhone", value); } }
+        public bool SoundOn { get { return Bool("soundOn", false); } set { Set("soundOn", value); } }
+        public bool QuietFull { get { return Bool("quietFull", true); } set { Set("quietFull", value); } }
+        public bool IslandHidden { get { return Bool("islandHidden", false); } set { Set("islandHidden", value); } }
     }
 
     // DPAPI (current Windows user) blobs next to config.json: phone.key, relay.secret, relay.team
@@ -250,6 +259,8 @@ namespace AgentBridge
     static class Anim
     {
         public static bool Reduced;
+        // Tepi's motion.feel scale: one speed here
+        public const float Pace = 1f;
 
         [System.Runtime.InteropServices.DllImport("user32.dll")]
         static extern bool SystemParametersInfo(uint action, uint param, out bool value, uint winIni);

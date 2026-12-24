@@ -8,11 +8,13 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.text.TextUtils
+import android.util.TypedValue
 import android.view.Display
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -20,11 +22,13 @@ import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowManager
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 
 // Floating card at the top of the screen for agent prompts (Tepi's agent island, prompts only).
 // Collapses to a small pill; hidden on the lock screen, where the notification takes over.
+// Looks follow Tepi's Ui.kt / AgentScenes.kt: black body, 16 dp padding, 36 dp buttons, 8 dp gaps.
 class Island(service: Context, private val pc: Pc) {
     private val ctx: Context = windowContext(service)
     private val wm = ctx.getSystemService(WindowManager::class.java)
@@ -33,20 +37,33 @@ class Island(service: Context, private val pc: Pc) {
     private val d = ctx.resources.displayMetrics.density
     private fun dp(v: Float) = (v * d).toInt()
 
-    private val ink = Color.WHITE
-    private val sub = Color.argb(160, 255, 255, 255)
-    private val fill = Color.argb(30, 255, 255, 255)
-    private val strong = Color.argb(64, 255, 255, 255)
-    private val body = Color.rgb(12, 12, 14)
+    // Row heights are fixed, so text growth stops at 130 % (Tepi's MAX_FONT)
+    private fun sp(v: Float) = minOf(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, v, ctx.resources.displayMetrics), v * d * MAX_FONT)
 
+    // Tone.Dark from Tepi
+    private val ink = Color.rgb(245, 245, 247)
+    private val sub = Color.argb(158, 245, 245, 247)
+    private val faint = Color.argb(136, 245, 245, 247)
+    private val fill = Color.argb(28, 255, 255, 255)
+    private val strong = Color.argb(46, 255, 255, 255)
+    private val edge = Color.argb(23, 255, 255, 255)
+    private val body = Color.BLACK
+    private val semi: Typeface = if (Build.VERSION.SDK_INT >= 28) Typeface.create(Typeface.DEFAULT, 600, false) else Typeface.DEFAULT_BOLD
+
+    private val skin = GradientDrawable().apply {
+        setColor(body)
+        cornerRadius = RADIUS * d
+        // Visible edge on dark wallpapers
+        setStroke(maxOf(1, dp(1f)), edge)
+    }
     private val root = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
-        background = GradientDrawable().apply { setColor(body); cornerRadius = 26 * d }
+        background = skin
         elevation = 8 * d
     }
     private val frame = LinearLayout(ctx).apply {
         // Room for the shadow
-        setPadding(dp(6f), 0, dp(6f), dp(10f))
+        setPadding(dp(8f), 0, dp(8f), dp(12f))
         clipToPadding = false
         addView(root, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
     }
@@ -89,6 +106,8 @@ class Island(service: Context, private val pc: Pc) {
         if (first != null && first.id != topId) { expanded = true; page = 0 }
         topId = first?.id ?: -1
         root.removeAllViews()
+        // Pill when small, Tepi's panel radius when open
+        skin.cornerRadius = (if (expanded) RADIUS else PILL / 2) * d
         if (!expanded) pill(asks.size)
         else if (first != null) card(first, asks.size)
         else if (fin != null) doneCard(fin)
@@ -107,7 +126,7 @@ class Island(service: Context, private val pc: Pc) {
     }
 
     private fun show() {
-        val width = minOf(ctx.resources.displayMetrics.widthPixels - dp(12f), dp(432f))
+        val width = minOf(ctx.resources.displayMetrics.widthPixels, dp(PANEL_MAX + 16f))
         lp.width = if (expanded) width else WRAP_CONTENT
         lp.y = top()
         if (attached) { try { wm.updateViewLayout(frame, lp) } catch (_: Exception) { }; return }
@@ -132,38 +151,51 @@ class Island(service: Context, private val pc: Pc) {
 
     // Small pill: how many wait; a tap opens the card
     private fun pill(n: Int) {
+        root.setPadding(0, 0, 0, 0)
         val row = LinearLayout(ctx).apply {
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14f), dp(8f), dp(16f), dp(8f))
+            minimumHeight = dp(PILL)
+            setPadding(dp(14f), dp(6f), dp(16f), dp(6f))
             addView(View(ctx).apply { background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.rgb(255, 159, 10)) } },
                 LinearLayout.LayoutParams(dp(8f), dp(8f)).apply { marginEnd = dp(8f) })
-            addView(text(if (n > 0) ctx.resources.getQuantityString(R.plurals.island_waiting, n, n) else ctx.getString(R.string.done_public), 13f, ink, bold = true))
+            addView(text(if (n > 0) ctx.resources.getQuantityString(R.plurals.island_waiting, n, n) else ctx.getString(R.string.done_public), 12f, ink, bold = true).apply { maxLines = 1 })
         }
-        row.press(26f, ink) { tick(row); expanded = true; refresh() }
+        row.press(PILL / 2, ink) { tick(row); expanded = true; refresh() }
         root.addView(row)
     }
 
+    // Laptop in a round tile, title and meta beside it, collapse at the end (Tepi: 36 dp row)
     private fun head(title: String, meta: String) {
-        val row = LinearLayout(ctx).apply { gravity = Gravity.CENTER_VERTICAL }
-        row.addView(View(ctx).apply { background = IconDrawable(Icon.Laptop, ink, dp(36f), fill, 18 * d) }, LinearLayout.LayoutParams(dp(36f), dp(36f)))
+        val row = LinearLayout(ctx).apply { gravity = Gravity.CENTER_VERTICAL; minimumHeight = dp(36f) }
+        row.addView(ImageView(ctx).apply {
+            setImageDrawable(IconDrawable(Icon.Laptop, ink, dp(18f)))
+            scaleType = ImageView.ScaleType.CENTER
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(fill) }
+        }, LinearLayout.LayoutParams(dp(36f), dp(36f)))
         val texts = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            addView(text(title, 15f, ink, bold = true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+            addView(text(title, 14f, ink, bold = true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
             if (meta.isNotEmpty()) addView(text(meta, 12f, sub).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
         }
         row.addView(texts, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(12f); marginEnd = dp(4f) })
         val small = View(ctx).apply {
-            background = IconDrawable(Icon.Up, sub, dp(20f))
-            contentDescription = ctx.getString(R.string.island_collapse)
+            background = IconDrawable(Icon.Up, faint, dp(18f))
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
-        val tap = LinearLayout(ctx).apply { gravity = Gravity.CENTER; addView(small, LinearLayout.LayoutParams(dp(20f), dp(20f))) }
-        tap.press(20f, ink) { tick(tap); expanded = false; refresh() }
-        row.addView(tap, LinearLayout.LayoutParams(dp(40f), dp(40f)))
+        val tap = LinearLayout(ctx).apply {
+            gravity = Gravity.CENTER
+            contentDescription = ctx.getString(R.string.island_collapse)
+            addView(small, LinearLayout.LayoutParams(dp(18f), dp(18f)))
+        }
+        tap.press(22f, ink) { tick(tap); expanded = false; refresh() }
+        row.addView(tap, LinearLayout.LayoutParams(dp(44f), dp(44f)).apply { marginEnd = -dp(8f) })
         root.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
     }
 
     private fun card(a: AgentAsk, count: Int) {
-        root.setPadding(dp(14f), dp(14f), dp(14f), dp(10f))
+        // Buttons carry 4 dp of touch room below their face
+        root.setPadding(dp(PAD), dp(PAD), dp(PAD), dp(PAD - 4f))
         val more = if (count > 1) "  +${count - 1}" else ""
         head(Alerts.title(ctx, a) + more, listOf(a.project, a.note).filter { it.isNotEmpty() }.joinToString(" · "))
         when {
@@ -174,18 +206,21 @@ class Island(service: Context, private val pc: Pc) {
         // Back to the prompt in the terminal
         val term = text(ctx.getString(R.string.ask_terminal), 12f, sub).apply {
             gravity = Gravity.CENTER
-            setPadding(dp(8f), dp(8f), dp(8f), dp(4f))
+            minHeight = dp(36f)
+            setPadding(dp(8f), dp(4f), dp(8f), dp(4f))
         }
         term.press(12f, ink) { tick(term); pc.terminal(a.id) }
-        root.addView(term, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        root.addView(term, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(2f) })
     }
 
-    private fun mono(s: String, lines: Int) = text(s, 12f, ink).apply {
+    // Request text on a soft block (Tepi: 11 sp mono, 12 dp side padding, 10 dp radius)
+    private fun mono(s: String, lines: Int) = text(s, 11f, ink).apply {
         typeface = Typeface.MONOSPACE
         maxLines = lines
         ellipsize = TextUtils.TruncateAt.END
+        setLineSpacing(0f, 1.1f)
         setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
-        background = GradientDrawable().apply { setColor(fill); cornerRadius = 12 * d }
+        background = GradientDrawable().apply { setColor(fill); cornerRadius = 10 * d }
     }
 
     private fun gap(h: Float) = root.addView(View(ctx), LinearLayout.LayoutParams(1, dp(h)))
@@ -194,27 +229,27 @@ class Island(service: Context, private val pc: Pc) {
         gap(12f)
         val shown = a.key.ifEmpty { a.detail }
         root.addView(mono(shown, 6), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        if (a.flags.isNotEmpty()) root.addView(text(a.flags.joinToString(" · "), 12f, sub).apply { setPadding(dp(2f), dp(6f), dp(2f), 0) })
+        if (a.flags.isNotEmpty()) root.addView(text(a.flags.joinToString(" · "), 10f, faint).apply { setPadding(0, dp(6f), 0, 0) })
         // Nobody allows what the card cannot show
         val whole = a.brief && !a.cut && shown.length <= 300 && shown.count { it == '\n' } < 6
         val acts = buttons()
-        acts.addView(button(ctx.getString(R.string.deny), false, Icon.Close) { pc.decide(a.id, "deny") }, cell())
+        acts.cell(button(ctx.getString(R.string.deny), false, Icon.Close) { pc.decide(a.id, "deny") })
         if (whole && a.similar.isNotEmpty() && a.risk.isEmpty())
-            acts.addView(button(ctx.getString(R.string.similar_short), false, null) {
+            acts.cell(button(ctx.getString(R.string.similar_short), false, null) {
                 go(Intent(ctx, Confirm::class.java).putExtra(Confirm.ID, a.id).putExtra(Confirm.WHAT, ctx.getString(R.string.similar_what, a.similar)).putExtra(Confirm.SIMILAR, true))
-            }, cell())
-        if (whole) acts.addView(button(ctx.getString(R.string.allow), true, Icon.Check) {
+            })
+        if (whole) acts.cell(button(ctx.getString(R.string.allow), true, Icon.Check) {
             go(Intent(ctx, Confirm::class.java).putExtra(Confirm.ID, a.id).putExtra(Confirm.WHAT, a.key))
-        }, cell())
-        else acts.addView(button(ctx.getString(R.string.request_read), true, Icon.Eye) { request(a) }, cell())
+        })
+        else acts.cell(button(ctx.getString(R.string.request_read), true, Icon.Eye) { request(a) })
     }
 
     private fun plan(a: AgentAsk) {
         gap(12f)
         root.addView(mono(a.plan.ifEmpty { a.detail }, 8), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         val acts = buttons()
-        acts.addView(button(ctx.getString(R.string.deny), false, Icon.Close) { pc.decide(a.id, "deny") }, cell())
-        acts.addView(button(ctx.getString(R.string.plan_read), true, Icon.Eye) { request(a) }, cell())
+        acts.cell(button(ctx.getString(R.string.deny), false, Icon.Close) { pc.decide(a.id, "deny") })
+        acts.cell(button(ctx.getString(R.string.plan_read), true, Icon.Eye) { request(a) })
     }
 
     // Options picked right on the card, like Tepi; own words on the full page
@@ -223,34 +258,42 @@ class Island(service: Context, private val pc: Pc) {
         page = page.coerceIn(0, n - 1)
         val q = a.questions[page]
         val hint = ctx.getString(if (q.multi) R.string.ask_pick_any else R.string.ask_pick_one)
-        gap(10f)
-        root.addView(text(listOf(q.header, hint).filter { it.isNotEmpty() }.joinToString(" · ") + if (n > 1) "   ${page + 1}/$n" else "", 12f, sub))
-        root.addView(text(q.question, 15f, ink).apply { maxLines = 4; ellipsize = TextUtils.TruncateAt.END; setPadding(0, dp(4f), 0, dp(6f)) })
+        gap(12f)
+        root.addView(text(listOf(q.header, hint).filter { it.isNotEmpty() }.joinToString(" · ") + if (n > 1) "   ${page + 1}/$n" else "", 10f, faint).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+        root.addView(text(q.question, 11f, ink).apply {
+            typeface = Typeface.MONOSPACE
+            maxLines = 4
+            ellipsize = TextUtils.TruncateAt.END
+            setLineSpacing(0f, 1.1f)
+            setPadding(0, dp(4f), 0, dp(4f))
+        })
         val chosen = AskState.picked(q)
+        val tall = q.options.any { it.description.isNotEmpty() }
         for ((oi, op) in q.options.withIndex().take(MAX_OPTIONS)) {
             val on = oi in chosen
             val row = LinearLayout(ctx).apply {
                 gravity = Gravity.CENTER_VERTICAL
-                minimumHeight = dp(40f)
-                setPadding(dp(12f), dp(6f), dp(12f), dp(6f))
-                background = GradientDrawable().apply { setColor(if (on) strong else fill); cornerRadius = 12 * d }
+                minimumHeight = dp(if (tall) 42f else 34f)
+                setPadding(dp(10f), dp(5f), dp(10f), dp(5f))
+                background = GradientDrawable().apply { setColor(if (on) strong else fill); cornerRadius = 10 * d }
                 isSelected = on
             }
+            val round = if (q.multi) 4 * d else 8 * d
             val box = View(ctx).apply {
-                background = if (on) IconDrawable(Icon.Check, body, dp(18f), ink, if (q.multi) 4 * d else 9 * d)
-                else GradientDrawable().apply { setStroke(dp(1.5f), sub); cornerRadius = if (q.multi) 4 * d else 9 * d }
+                background = if (on) IconDrawable(Icon.Check, body, dp(16f), ink, round)
+                else GradientDrawable().apply { setStroke(dp(1.5f), faint); cornerRadius = round }
             }
-            row.addView(box, LinearLayout.LayoutParams(dp(18f), dp(18f)).apply { marginEnd = dp(12f) })
+            row.addView(box, LinearLayout.LayoutParams(dp(16f), dp(16f)).apply { marginEnd = dp(10f) })
             val texts = LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
-                addView(text(op.label, 14f, ink, bold = on).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
-                if (op.description.isNotEmpty()) addView(text(op.description, 12f, sub).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
+                addView(text(op.label, 12f, ink, bold = true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
+                if (op.description.isNotEmpty()) addView(text(op.description, 10f, faint).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
             }
             row.addView(texts, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
             row.contentDescription = if (op.description.isEmpty()) op.label else "${op.label}, ${op.description}"
             val act = { tick(row); AskState.toggle(q, oi); refresh() }
-            if (q.multi) row.check(12f, ink, act) else row.radio(12f, ink, act)
-            root.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6f) })
+            if (q.multi) row.check(10f, ink, act) else row.radio(10f, ink, act)
+            root.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4f) })
         }
         // Own words or a long list: the full page
         val typed = AskState.other(q).replace('\n', ' ').trim()
@@ -258,33 +301,42 @@ class Island(service: Context, private val pc: Pc) {
             typed.isNotEmpty() -> "\u201C$typed\u201D"
             q.options.size > MAX_OPTIONS -> ctx.getString(R.string.island_all_options, q.options.size)
             else -> ctx.getString(R.string.ask_other) + "…"
-        }, 13f, sub).apply {
+        }, 12f, sub).apply {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
+            gravity = Gravity.CENTER_VERTICAL
+            minHeight = dp(34f)
+            setPadding(dp(11f), dp(4f), dp(10f), dp(4f))
+            setCompoundDrawablesRelative(IconDrawable(Icon.Note, faint, dp(14f)).apply { setBounds(0, 0, dp(14f), dp(14f)) }, null, null, null)
+            compoundDrawablePadding = dp(11f)
         }
-        other.press(12f, ink) { request(a) }
-        root.addView(other, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        other.press(10f, ink) { request(a) }
+        root.addView(other, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4f) })
         val acts = buttons()
-        acts.addView(button(ctx.getString(R.string.deny), false, Icon.Close) { pc.decide(a.id, "deny") }, cell())
-        if (n > 1) acts.addView(button("\u2039  ${page + 1}/$n", false, null, page > 0) { page--; refresh() }, cell())
-        if (page < n - 1) acts.addView(button("\u203A", true, null, AskState.value(q) != null) { page++; refresh() }, cell())
-        else acts.addView(button(ctx.getString(R.string.ask_send), true, Icon.Check, AskState.ready(a)) {
+        acts.cell(button(ctx.getString(R.string.deny), false, Icon.Close) { pc.decide(a.id, "deny") })
+        if (n > 1) acts.cell(button("\u2039  ${page + 1}/$n", false, null, page > 0) { page--; refresh() })
+        if (page < n - 1) acts.cell(button("\u203A", true, null, AskState.value(q) != null) { page++; refresh() })
+        else acts.cell(button(ctx.getString(R.string.ask_send), true, Icon.Check, AskState.ready(a)) {
             AskState.answers(a)?.let { map -> pc.answer(a.id, map); AskState.forget(a) }
-        }, cell())
+        })
     }
 
     private fun doneCard(f: AgentDone) {
-        root.setPadding(dp(14f), dp(14f), dp(14f), dp(14f))
+        root.setPadding(dp(PAD), dp(PAD), dp(PAD), dp(PAD - 4f))
         head(Finished.title(ctx, f), listOf(f.project, Words.duration(ctx, f.secs)).filter { it.isNotEmpty() }.joinToString(" · "))
-        if (f.summary.isNotEmpty()) root.addView(text(f.summary, 13f, sub).apply { maxLines = 3; ellipsize = TextUtils.TruncateAt.END; setPadding(0, dp(10f), 0, 0) })
+        if (f.summary.isNotEmpty()) root.addView(text(f.summary, 12f, sub).apply {
+            maxLines = 3
+            ellipsize = TextUtils.TruncateAt.END
+            setLineSpacing(0f, 1.1f)
+            setPadding(0, dp(10f), 0, 0)
+        })
         val acts = buttons()
         if (f.waiting) {
-            acts.addView(button(ctx.getString(R.string.done_stop), false, Icon.Close) { pc.dismissDone(f.id); Finished.cancel(ctx, f.id); done = null; refresh() }, cell())
-            acts.addView(button(ctx.getString(R.string.done_reply), true, Icon.Reply) { done = null; go(Finished.page(ctx, f.id)) }, cell())
+            acts.cell(button(ctx.getString(R.string.done_stop), false, Icon.Close) { pc.dismissDone(f.id); Finished.cancel(ctx, f.id); done = null; refresh() })
+            acts.cell(button(ctx.getString(R.string.done_reply), true, Icon.Reply) { done = null; go(Finished.page(ctx, f.id)) })
         } else {
-            acts.addView(button(ctx.getString(R.string.close), false, Icon.Close) { done = null; refresh() }, cell())
-            acts.addView(button(ctx.getString(R.string.open), true, Icon.Open) { done = null; go(Finished.page(ctx, f.id)) }, cell())
+            acts.cell(button(ctx.getString(R.string.close), false, Icon.Close) { done = null; refresh() })
+            acts.cell(button(ctx.getString(R.string.open), true, Icon.Open) { done = null; go(Finished.page(ctx, f.id)) })
         }
     }
 
@@ -296,44 +348,53 @@ class Island(service: Context, private val pc: Pc) {
         refresh()
     }
 
+    // 12 dp above the faces (each button keeps 4 dp of touch room above)
     private fun buttons(): LinearLayout {
         val acts = LinearLayout(ctx).apply { gravity = Gravity.CENTER_VERTICAL }
-        root.addView(acts, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12f) })
+        root.addView(acts, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8f) })
         return acts
     }
 
-    private fun cell() = LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(3f); marginEnd = dp(3f) }
+    // Equal widths, 8 dp apart (Tepi's Taps.slot)
+    private fun LinearLayout.cell(v: View) = addView(v, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { if (childCount > 0) marginStart = dp(8f) })
 
+    // Tepi's Ui.button: 36 dp face, 12 dp radius, 12 sp semibold, 18 dp icon; 44 dp to touch
     private fun button(label: String, primary: Boolean, icon: Icon?, enabled: Boolean = true, act: () -> Unit): TextView {
         val fg = if (primary) body else ink
-        return text(label, 14f, fg, bold = true).apply {
+        return text(label, 12f, fg, bold = true).apply {
             gravity = Gravity.CENTER
             minHeight = dp(44f)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            setPadding(dp(10f), dp(8f), dp(10f), dp(8f))
+            setPadding(dp(8f), dp(4f), dp(8f), dp(4f))
             if (icon != null) {
-                setCompoundDrawablesRelative(IconDrawable(icon, fg, dp(16f)).apply { setBounds(0, 0, dp(16f), dp(16f)) }, null, null, null)
+                setCompoundDrawablesRelative(IconDrawable(icon, fg, dp(18f)).apply { setBounds(0, 0, dp(18f), dp(18f)) }, null, null, null)
                 compoundDrawablePadding = dp(6f)
             }
-            background = GradientDrawable().apply { setColor(if (primary) ink else fill); cornerRadius = 14 * d }
+            background = InsetDrawable(GradientDrawable().apply { setColor(if (primary) ink else fill); cornerRadius = 12 * d }, 0, dp(4f), 0, dp(4f))
             alpha = if (enabled) 1f else 0.4f
             isEnabled = enabled
-            press(14f, if (primary) body else ink) { if (isEnabled) { tick(this); act() } }
+            press(12f, if (primary) body else ink) { if (isEnabled) { tick(this); act() } }
         }
     }
 
     private fun text(s: String, size: Float, color: Int, bold: Boolean = false) = TextView(ctx).apply {
         text = s
-        textSize = size
+        setTextSize(TypedValue.COMPLEX_UNIT_PX, sp(size))
         setTextColor(color)
-        if (bold) typeface = Typeface.DEFAULT_BOLD
+        if (bold) typeface = semi
     }
 
     private fun tick(v: View) = v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
 
     companion object {
         private const val MAX_OPTIONS = 5
+        private const val MAX_FONT = 1.3f
+        // Tepi's panel: 380 dp wide at most, 24 dp corners, 16 dp padding
+        private const val PANEL_MAX = 380f
+        private const val RADIUS = 24f
+        private const val PAD = 16f
+        private const val PILL = 36f
 
         // Android 12+: overlays get their own window context
         private fun windowContext(c: Context): Context {

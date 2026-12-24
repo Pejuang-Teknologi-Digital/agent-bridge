@@ -46,6 +46,10 @@
     <string name="home_on">Connected ✓</string>
     <string name="home_waiting">Waiting for the laptop</string>
     <string name="home_idle">All set. Leave it be: a card appears when an agent asks something.</string>
+    <string name="home_empty">Nothing waiting</string>
+    <string name="route_lan">Wi-Fi</string>
+    <string name="route_relay">Relay</string>
+    <string name="route_off">Offline</string>
     <string name="home_asks">Waiting for you</string>
     <string name="home_sessions">Agent sessions</string>
     <string name="home_done">Finished</string>
@@ -155,6 +159,7 @@
     <string name="state_waiting">waiting</string>
     <string name="state_done">done</string>
     <string name="state_ready">ready</string>
+    <string name="state_idle">idle</string>
     <string name="queue_title">Send a command</string>
     <string name="queue_hint">Next instruction for the agent</string>
     <string name="queue_send">Send</string>

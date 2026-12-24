@@ -44,6 +44,10 @@
     <string name="home_on">Tersambung ✓</string>
     <string name="home_waiting">Menunggu laptop</string>
     <string name="home_idle">Beres. Biarkan saja: kartu muncul saat agen bertanya.</string>
+    <string name="home_empty">Tidak ada yang menunggu</string>
+    <string name="route_lan">Wi-Fi</string>
+    <string name="route_relay">Relay</string>
+    <string name="route_off">Offline</string>
     <string name="home_asks">Menunggu jawabanmu</string>
     <string name="home_sessions">Sesi agen</string>
     <string name="home_done">Selesai</string>
@@ -151,6 +155,7 @@
     <string name="state_waiting">menunggu</string>
     <string name="state_done">selesai</string>
     <string name="state_ready">siap</string>
+    <string name="state_idle">diam</string>
     <string name="queue_title">Kirim perintah</string>
     <string name="queue_hint">Instruksi berikutnya untuk agen</string>
     <string name="queue_send">Kirim</string>

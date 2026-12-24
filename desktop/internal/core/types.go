@@ -39,10 +39,27 @@ type Session struct {
 	TurnFiles                  map[string]bool
 	TurnCommands, TurnFailed   int
 	Started, Last, TurnStarted time.Time
-	// Phone handle for this session (sessions[].id), never the agent's own id
+	// Phone handle for this session (sessions[].id), never the agent's own id; restored sessions keep theirs
 	Handle int
 	// Commands from the phone waiting for this session's next Stop
 	Queue []QueueItem
+	// Claude Code transcript (hook transcript_path or found on disk), for liveness without hooks
+	Transcript string
+	// Restored or found at start, no hook since: "idle" on the phone; a hook makes it live again
+	Dormant bool
+}
+
+// Idle: restored and untouched since.
+func (s *Session) Idle() bool { return s.Dormant && s.State == Ready }
+
+// reserveHandles: new handles start above every restored one.
+func reserveHandles(h int) {
+	for {
+		cur := sessionHandles.Load()
+		if cur >= int64(h) || sessionHandles.CompareAndSwap(cur, int64(h)) {
+			return
+		}
+	}
 }
 
 // QueueItem is one command sent from the phone to a session.

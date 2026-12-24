@@ -15,6 +15,8 @@ namespace AgentBridge
             return English && id != null && Words.TryGetValue(id, out en) ? en : id;
         }
 
+        public static string F(string id, params object[] args) { return string.Format(T(id), args); }
+
         static readonly Dictionary<string, string> Words = new Dictionary<string, string>
         {
             { "baru saja", "just now" }, { " mnt lalu", " min ago" }, { " jam lalu", " h ago" }, { " hari lalu", " d ago" },
@@ -54,7 +56,55 @@ namespace AgentBridge
             { "Antrean perintah dari HP", "Command queue from the phone" }, { "Jalan saat Windows mulai", "Start with Windows" },
             { "Bahasa", "Language" }, { "Tema terang", "Light theme" }, { "Relay", "Relay" }, { "Tersimpan", "Saved" },
             { "HP harus di Wi-Fi yang sama", "Phone must be on the same Wi-Fi" },
+            { "diam", "idle" }, { "diam — dikirim saat sesi dipakai lagi", "idle — sent when the session is used again" },
+            { "Temukan sesi Claude yang sudah berjalan", "Find Claude sessions already running" },
             { "Cari WSL", "Find WSL" }, { "Skrip SSH", "SSH script" }, { "Claude di WSL", "Claude in WSL" },
+            // Settings (Tepi-style window)
+            { "HP dan akun", "Phone & account" }, { "Agen coding", "Coding agents" }, { "Notifikasi", "Notifications" },
+            { "Pasangkan HP untuk menyetujui izin dan membalas agen dari mana saja.", "Pair your phone to approve and reply to agents from anywhere." },
+            { "Hubungkan agen di PC ini supaya izin dan hasilnya muncul di island dan HP.", "Connect agents on this PC so requests and results show on the island and phone." },
+            { "Atur kabar dari agen di PC dan di HP.", "Choose how agents keep you posted, on the PC and the phone." },
+            { "Pasangkan HP lain", "Pair another phone" }, { "HP lama berhenti menerima izin dan kabar", "The old phone stops getting requests and news" },
+            { "Pasangkan", "Pair" }, { "Koneksi", "Connection" }, { "8-128 karakter", "8-128 characters" }, { "Status relay", "Relay status" },
+            { "Simpan", "Save" }, { "Sambung dari mana saja (relay)", "Connect from anywhere (relay)" },
+            { "Relay & kode tim bawaan build ini", "Relay and team code built into this copy" },
+            { "HP tersambung lewat internet, tidak cuma Wi-Fi", "The phone connects over the internet, not just Wi-Fi" },
+            { "Juga lewat Wi-Fi yang sama", "Also over the same Wi-Fi" }, { "Lebih cepat saat HP dan PC satu jaringan", "Faster when phone and PC share a network" },
+            { "Agen di PC ini", "Agents on this PC" }, { "belum terhubung", "not connected" }, { "tidak terpasang di PC ini", "not installed on this PC" },
+            { "Cari distro", "Find distros" }, { "Mencari…", "Searching…" }, { "Tidak ada distro WSL", "No WSL distros" },
+            { "Agen di WSL", "Agents in WSL" }, { "Pasang hook di setiap distro WSL yang punya agen", "Install hooks in every WSL distro with an agent" },
+            { "Agen lewat SSH", "Agents over SSH" }, { "Skrip untuk agen di mesin lain lewat ssh -R", "Script for agents on other machines via ssh -R" },
+            { "Buat skrip", "Make script" }, { "Sesi yang dibuka sebelum Agent Bridge jalan ikut muncul", "Sessions opened before Agent Bridge started show up too" },
+            { "Dari HP", "From the phone" }, { "mnt", "min" },
+            { "Tunggu balasan dari HP saat agen selesai", "Wait for a phone reply when an agent finishes" },
+            { "Agen menahan Stop dan menunggu perintah berikutnya dari HP", "The agent holds Stop and waits for your next command from the phone" },
+            { "Batas tunggu balasan", "Reply wait limit" },
+            { "Perintah dari HP masuk antrean saat agen sibuk dan dikirim begitu agen siap lagi", "Phone commands queue while the agent is busy and go out as soon as it is ready" },
+            { "Izinkan sejenis", "Allow similar" },
+            { "Tombol \"Sejenis\" di kartu izin meloloskan perintah yang mirip selama 10 menit, di PC maupun HP", "The \"Similar\" button on a request lets alike commands through for 10 minutes, on PC and phone" },
+            { "Umum", "General" }, { "Gelap", "Dark" }, { "Terang", "Light" }, { "Tema", "Theme" },
+            { "Agen selesai", "Agent finished" }, { "Kabari di PC", "Tell me on the PC" }, { "Kartu di island saat agen selesai atau berhenti", "A card on the island when an agent finishes or stops" },
+            { "Kabari di HP", "Tell me on the phone" }, { "Notifikasi ke HP yang dipasangkan", "A notification on the paired phone" },
+            { "Island", "Island" }, { "Kabar di island", "News on the island" },
+            { "File, clipboard, balasan dan antrean yang masuk dari HP muncul sebentar di island", "Files, clipboard, replies and queued commands from the phone show briefly on the island" },
+            { "Suara agen", "Agent sounds" }, { "Saat agen minta izin atau selesai", "When an agent asks or finishes" },
+            { "Senyap saat layar penuh", "Quiet in full screen" },
+            { "Island sembunyi saat game atau video layar penuh; kartu izin tetap muncul", "The island hides during full-screen games or video; requests still show" },
+            { "Kode baru", "New code" }, { "Bridge belum jalan", "Bridge is not running" }, { "lewat relay, dari mana saja", "via relay, from anywhere" },
+            { "Berlaku {0}:{1:00} · {2}", "Valid {0}:{1:00} · {2}" }, { "Berlaku {0}:{1:00}", "Valid {0}:{1:00}" },
+            { "Buka app Agent Bridge di HP, ketuk Pasangkan, lalu pindai kode ini.", "Open Agent Bridge on your phone, tap Pair, then scan this code." },
+            { "Tampilan berbasis Tepi · MIT", "Look based on Tepi · MIT" },
+            // Island (Tepi-style)
+            { " dtk", " s" }, { " jam ", " h " }, { "Menunggu izin", "Waiting for permission" }, { "Berhenti, ada galat · ", "Stopped with an error · " },
+            { "Selesai · ", "Done · " }, { "Menunggu balasanmu", "Waiting for your reply" }, { " punya rencana", " has a plan" }, { " minta izin", " asks permission" },
+            { "berisiko: ", "risky: " }, { "Terlalu panjang untuk island. Baca utuh di terminal.", "Too long for the island. Read it whole in the terminal." },
+            { "Gulir untuk membaca {0} baris lagi.", "Scroll to read {0} more lines." }, { "Masih ada {0} baris lagi. Baca utuh di terminal.", "{0} more lines. Read it whole in the terminal." },
+            { "Lanjut rencanakan", "Keep planning" }, { "Sejenis", "Similar" }, { " bertanya", " asks" }, { "pilih beberapa", "pick several" },
+            { "pilih satu", "pick one" }, { "Lainnya: ", "Other: " }, { "Jawab di terminal", "Answer in terminal" }, { "Jawaban lain", "Other answer" },
+            { "Pakai", "Use" }, { "Server hook mati", "Hook server is down" }, { "Terhubung: ", "Connected: " }, { "Belum terhubung", "Not connected yet" },
+            { "{0} antre", "{0} queued" }, { "bekerja · ", "working · " }, { "menunggu izin", "waiting for permission" }, { "selesai · ", "done · " },
+            { "siap", "ready" }, { "ditutup · ", "closed · " }, { "Agen yang ditemukan di PC ini", "Agents found on this PC" },
+            { "Tampilkan island", "Show island" }, { "Sembunyikan island", "Hide island" },
         };
     }
 }

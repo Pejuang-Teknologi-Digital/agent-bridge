@@ -37,6 +37,10 @@ namespace AgentBridge
             M.Phone = Link;
             M.ReplyOn = () => C.ReplyOn;
             M.QueueOn = () => C.QueueOn;
+            // Sessions from before a restart (and, if chosen, ones that started first), before the hub
+            M.StorePath = System.IO.Path.Combine(Config.Dir, SessionStore.FileName);
+            M.Profiles = HookSetup.Profiles;
+            M.Restore(C.Discover && !Config.TestMode);
             Link.Decided = M.PhoneDecide;
             Link.Replied = M.PhoneReply;
             Link.DoneReplied = M.PhoneDone;
@@ -69,6 +73,7 @@ namespace AgentBridge
             SystemEvents.PowerModeChanged -= OnPower;
             M.ReleaseAll();
             M.ReleaseApprovals();
+            M.SaveNow();
             if (RelayClient != null) RelayClient.Stop();
             if (Link != null) Link.Stop();
             if (Hub != null) Hub.Stop();
@@ -232,6 +237,13 @@ namespace AgentBridge
             C.QueueOn = on;
             C.Save();
             M.Refresh();
+        }
+
+        public void SetDiscover(bool on)
+        {
+            C.Discover = on;
+            C.Save();
+            if (on && !Config.TestMode) M.Discover(false);
         }
 
         public void SetLan(bool on)
