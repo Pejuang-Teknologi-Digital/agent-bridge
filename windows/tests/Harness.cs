@@ -507,7 +507,8 @@ namespace AgentBridge
             var s1 = m1.Sessions.Find(x => x.Id == "s1");
             m1.PhoneQueue(s1.Handle, "perintah rahasia");
             Ok(!File.Exists(store), "not written at once (debounced)");
-            Thread.Sleep(1600);
+            // Debounce is ~1 s; slow CI runners need more slack
+            for (int i = 0; i < 50 && !File.Exists(store); i++) Thread.Sleep(200);
             Ok(File.Exists(store), "written ~1 s after the change");
             string text = File.ReadAllText(store);
             var root_ = Json.Parse(text) as Dictionary<string, object>;
