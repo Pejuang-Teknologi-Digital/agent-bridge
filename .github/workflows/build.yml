@@ -1,0 +1,152 @@
+name: build
+# Team builds: repo secrets AB_RELAY_URL and AB_TEAM_CODE are built into the binaries
+# (Go: -ldflags -X; Windows island: windows\build.cmd -> src\BuildDefaults.cs).
+# Anyone holding a build can read the team code from it: keep this repo and its releases PRIVATE.
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  # Main Windows app: the island (C#, .NET Framework 4.8, csc built into Windows)
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: windows
+        shell: cmd
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build AgentBridge.exe
+        env:
+          # Team relay + code built in (empty on forks/PRs: manual setup). Never echo them.
+          AB_RELAY_URL: ${{ secrets.AB_RELAY_URL }}
+          AB_TEAM_CODE: ${{ secrets.AB_TEAM_CODE }}
+        run: .\build.cmd
+      - name: Test harness (temp homes, no window)
+        run: .\tests\run.cmd
+      - name: Package
+        shell: bash
+        run: |
+          mkdir -p ../dist
+          cp build/AgentBridge.exe ../dist/AgentBridge.exe
+          cp ../LICENSE ../NOTICE build/
+          (cd build && 7z a -tzip ../../dist/agent-bridge-windows-x64.zip AgentBridge.exe LICENSE NOTICE >/dev/null)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent-bridge-windows
+          path: |
+            dist/AgentBridge.exe
+            dist/*.zip
+
+  # Secondary: Go tray build for Windows (tests + workflow artifact only, not in releases)
+  windows-go:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: desktop/go.mod
+          cache-dependency-path: desktop/go.sum
+      - name: Test
+        run: go test ./...
+      - name: Build amd64 + arm64 (CGO-free)
+        env:
+          CGO_ENABLED: '0'
+          AB_RELAY_URL: ${{ secrets.AB_RELAY_URL }}
+          AB_TEAM_CODE: ${{ secrets.AB_TEAM_CODE }}
+        run: |
+          mkdir -p ../dist
+          TEAM="-X 'agentbridge/internal/config.BakedRelayURL=$AB_RELAY_URL' -X 'agentbridge/internal/config.BakedTeamCode=$AB_TEAM_CODE'"
+          for arch in amd64 arm64; do
+            GOARCH=$arch go build -trimpath -ldflags "-H=windowsgui -s -w $TEAM" -o build/$arch/agent-bridge.exe ./cmd/agent-bridge
+            cp ../LICENSE ../NOTICE build/$arch/
+            (cd build/$arch && 7z a -tzip ../../../dist/agent-bridge-windows-go-$arch.zip agent-bridge.exe LICENSE NOTICE >/dev/null)
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: go-windows-secondary
+          path: dist/*.zip
+
+  macos:
+    runs-on: macos-14
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: desktop/go.mod
+          cache-dependency-path: desktop/go.sum
+      - name: Version
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          case "$V" in [0-9]*) ;; *) V="0.0.0" ;; esac
+          echo "VERSION=$V" >> "$GITHUB_ENV"
+      - name: Test
+        run: go test ./...
+      - name: Build arm64 + amd64 (systray needs CGO on macOS)
+        env:
+          CGO_ENABLED: '1'
+          AB_RELAY_URL: ${{ secrets.AB_RELAY_URL }}
+          AB_TEAM_CODE: ${{ secrets.AB_TEAM_CODE }}
+        run: |
+          TEAM="-X 'agentbridge/internal/config.BakedRelayURL=$AB_RELAY_URL' -X 'agentbridge/internal/config.BakedTeamCode=$AB_TEAM_CODE'"
+          GOARCH=arm64 CGO_CFLAGS="-arch arm64" CGO_LDFLAGS="-arch arm64" go build -trimpath -ldflags "-s -w $TEAM" -o build/arm64/agent-bridge ./cmd/agent-bridge
+          GOARCH=amd64 CGO_CFLAGS="-arch x86_64" CGO_LDFLAGS="-arch x86_64" go build -trimpath -ldflags "-s -w $TEAM" -o build/amd64/agent-bridge ./cmd/agent-bridge
+          lipo -create -output build/agent-bridge build/arm64/agent-bridge build/amd64/agent-bridge
+          lipo -info build/agent-bridge
+      - name: App bundle (menu bar only, unsigned + ad-hoc signature)
+        run: |
+          APP=build/AgentBridge.app
+          mkdir -p "$APP/Contents/MacOS"
+          sed "s/__VERSION__/$VERSION/g" packaging/macos/Info.plist > "$APP/Contents/Info.plist"
+          cp build/agent-bridge "$APP/Contents/MacOS/agent-bridge"
+          cp ../LICENSE ../NOTICE "$APP/Contents/"
+          codesign --force --deep -s - "$APP"
+          mkdir -p ../dist
+          ditto -c -k --keepParent "$APP" ../dist/agent-bridge-macos-universal.zip
+      - name: Disk image (drag to Applications)
+        run: |
+          STAGE=build/dmg
+          mkdir -p "$STAGE"
+          cp -R build/AgentBridge.app "$STAGE/"
+          ln -s /Applications "$STAGE/Applications"
+          cp packaging/macos/CARA-BUKA.txt "$STAGE/CARA BUKA.txt"
+          hdiutil create -volname "AgentBridge" -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov ../dist/agent-bridge-macos-universal.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent-bridge-macos
+          path: |
+            dist/*.zip
+            dist/*.dmg
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, windows-go, macos]
+    runs-on: ubuntu-latest
+    steps:
+      # Windows island + macOS only; the Go Windows zips stay workflow artifacts
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: agent-bridge-*
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/AgentBridge.exe
+            dist/*.zip
+            dist/*.dmg
+          generate_release_notes: true

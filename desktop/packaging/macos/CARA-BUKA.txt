@@ -1,0 +1,14 @@
+AgentBridge untuk macOS
+
+1. Seret AgentBridge ke folder Applications (ikon di sebelahnya).
+2. Keluarkan disk image ini (Eject).
+3. Buka Applications, klik kanan AgentBridge > Buka > Buka.
+   Kalau macOS bilang "tidak bisa dibuka" / "Apple tidak dapat memeriksa":
+   buka Pengaturan Sistem > Privasi & Keamanan, gulir ke bawah, klik "Tetap Buka"
+   lalu masukkan kata sandi Mac. Cukup sekali.
+   (Alternatif lewat Terminal: xattr -dr com.apple.quarantine /Applications/AgentBridge.app)
+4. Halaman agent-bridge terbuka di browser dengan QR. Pindai dari aplikasi di HP.
+5. Klik "Hubungkan semua". Selesai.
+
+Ikon agent-bridge ada di menu bar (kanan atas). Aplikasi menyala sendiri setiap Mac dinyalakan.
+Pengaturan lain ada di menu bar > Pengaturan... > Lanjutan.

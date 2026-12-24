@@ -1,0 +1,32 @@
+agent-bridge
+Copyright (c) 2026 PT Pejuang Teknologi Digital
+
+This product is derived from Tepi (https://github.com/odlaver/tepi),
+Copyright (c) 2026 R. Revaldo Vabiansyah (odlaver), MIT License.
+
+Ported from Tepi (C#, src/): the phone link protocol and its crypto (Phone.cs),
+the relay client and frame format (PhoneRelay.cs), the hook server and approval
+flow (Agents.cs), AskUserQuestion/ExitPlanMode answers (AgentAsk.cs), the
+finished-agent reply and "allow similar" rules (AgentReply.cs, HandsetAgent.cs),
+risk patterns (AgentRisk.cs), the agent adapter table (AgentKinds.cs,
+Adapters.cs), hook installation (HookSetup.cs, AgentSetup.cs), WSL/SSH relays
+(AgentRemote.cs) and the command relay (Relay.cs).
+relay/ is a modified copy of Tepi's relay/server.js.
+
+windows/ (the Windows island app, AgentBridge.exe) is a stripped, modified copy of
+Tepi's C# source: the island look and drawing kit (Ink.cs, Native.cs), the QR
+encoder (Qr.cs), the hook server, approval cards, question/plan answers, reply and
+risk rules, agent adapters, hook installation, phone link and relay client are kept
+or adapted; everything else (dock, media, weather, calendar, notes, files, clipboard,
+self-update and the rest) was removed. The island UI (Island.cs) is a compact rewrite.
+
+Third-party Go modules: fyne.io/systray (Apache-2.0), github.com/coder/websocket (ISC),
+github.com/skip2/go-qrcode (MIT), golang.org/x/sys (BSD-3-Clause),
+github.com/godbus/dbus/v5 (BSD-2-Clause, Linux only).
+
+android/ is derived from Tepi Android (https://github.com/odlaver/tepi-android),
+Copyright (c) 2026 R. Revaldo Vabiansyah (odlaver), MIT License (android/LICENSE):
+the laptop link and its crypto (Pc.kt), the agent prompt pages (Request, Confirm,
+DonePage, AskState) and the settings page kit (Page, Flip, Icons, Press) are
+modified copies; the island card is a simplified rewrite of Tepi's agent scene.
+Third-party: Google Play services code scanner (com.google.android.gms:play-services-code-scanner).

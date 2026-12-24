@@ -1,0 +1,169 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Umum -->
+    <string name="back">Kembali</string>
+    <string name="cancel">Batal</string>
+    <string name="choose">Pilih</string>
+    <string name="close">Tutup</string>
+    <string name="open">Buka</string>
+    <string name="later">Nanti</string>
+    <string name="skip">Lewati</string>
+    <string name="grant">Izinkan</string>
+    <string name="on">Menyala</string>
+    <string name="off">Mati</string>
+    <string name="laptop">Laptop</string>
+    <string name="no_browser">Tidak ada aplikasi di HP ini yang bisa membuka tautan</string>
+    <string name="s_s">%1$d detik</string>
+    <string name="s_m">%1$d menit</string>
+
+    <!-- Pertama kali -->
+    <string name="setup_step">Langkah %1$d dari %2$d</string>
+    <string name="setup_notify">Notifikasi</string>
+    <string name="setup_notify_why">Supaya pertanyaan agen tetap sampai walau HP terkunci.</string>
+    <string name="setup_overlay">Tampil di atas aplikasi lain</string>
+    <string name="setup_overlay_why">Supaya kartu agen muncul di atas layar, apa pun aplikasi yang sedang dibuka.</string>
+    <string name="setup_battery">Jalan di latar belakang</string>
+    <string name="setup_battery_why">Supaya Android tidak menjeda sambungan saat layar mati.</string>
+    <string name="scan_title">Pindai QR di laptop</string>
+    <string name="scan_why">Di laptop: ikon tray › Pasangkan HP. Arahkan kamera ke QR, selesai.</string>
+    <string name="scan_qr">Pindai QR</string>
+    <string name="qr_unavailable">Pemindai butuh Google Play services. Ketik kodenya saja</string>
+    <string name="qr_bad">QR ini bukan kode pasangan Agent Bridge</string>
+    <string name="pairing_why">Menghubungi laptop. Tunggu beberapa detik.</string>
+    <string name="pc_type">Ketik kode</string>
+    <string name="pc_address_name">Alamat atau tautan</string>
+    <string name="pc_address">https://…/x/… atau 192.168.1.5:52341</string>
+    <string name="pc_code_name">Kode</string>
+    <string name="pc_code">XXXX-XXXX-XXXX</string>
+    <string name="pc_pair">Sambungkan</string>
+    <string name="pc_pairing">Menyambungkan</string>
+    <string name="pc_failed">Gagal tersambung. Pindai kode baru di laptop (kode berlaku 5 menit) dan cek internet di keduanya.</string>
+    <string name="pc_bad">Pakai alamat relay (https://…) atau ip:port; kode terdiri dari 12 karakter</string>
+
+    <!-- Beranda -->
+    <string name="home_on">Tersambung ✓</string>
+    <string name="home_waiting">Menunggu laptop</string>
+    <string name="home_idle">Beres. Biarkan saja: kartu muncul saat agen bertanya.</string>
+    <string name="home_asks">Menunggu jawabanmu</string>
+    <string name="home_sessions">Sesi agen</string>
+    <string name="home_done">Selesai</string>
+    <string name="done_waiting">menunggu balasan</string>
+    <string name="pc_online">Lewat Wi-Fi ke %1$s</string>
+    <string name="pc_online_relay">Lewat relay tim ke %1$s</string>
+    <string name="pc_offline">%1$s tidak terjangkau. Laptop menyala dan di Wi-Fi yang sama?</string>
+    <string name="pc_offline_relay">%1$s tidak terjangkau. Laptop menyala dan online?</string>
+    <string name="autostart">Mulai otomatis di %1$s</string>
+    <string name="autostart_why">HP ini menghentikan aplikasi latar setelah restart, kecuali Mulai otomatis dinyalakan untuk Agent Bridge.</string>
+    <string name="advanced">Lanjutan</string>
+    <string name="advanced_sub">Island, notifikasi, izin, putuskan</string>
+
+    <!-- Lanjutan -->
+    <string name="adv_behaviour">Perilaku</string>
+    <string name="adv_enabled">Sambungan</string>
+    <string name="adv_enabled_sub">Jaga sambungan ke laptop tetap terbuka</string>
+    <string name="adv_island">Kartu di layar</string>
+    <string name="adv_island_sub">Kartu di atas layar; kalau mati, hanya notifikasi</string>
+    <string name="adv_done">Saat agen selesai</string>
+    <string name="adv_done_sub">Notifikasi dengan ringkasan</string>
+    <string name="adv_boot">Jalan setelah restart</string>
+    <string name="adv_boot_sub">Sambung lagi sendiri setelah HP restart atau aplikasi diperbarui</string>
+    <string name="adv_permissions">Izin</string>
+    <string name="adv_granted">Diizinkan</string>
+    <string name="restricted">Tidak bisa dinyalakan? Android mengunci sebagian setelan untuk aplikasi dari luar Play Store: Info aplikasi › ⋮ › Izinkan setelan terbatas.</string>
+    <string name="disconnect">Putuskan</string>
+    <string name="pc_forget">Putuskan %1$s?</string>
+    <string name="pc_forget_sub">Untuk tersambung lagi perlu kode baru dari laptop</string>
+    <string name="about">Agent Bridge %1$s · PT Pejuang Teknologi Digital · berbasis Tepi Android (MIT)</string>
+
+    <!-- Layanan -->
+    <string name="link_channel">Sambungan</string>
+    <string name="link_starting">Memulai</string>
+    <string name="link_on">Tersambung ke %1$s</string>
+    <string name="link_on_relay">Tersambung ke %1$s lewat relay</string>
+    <string name="link_waiting">Menunggu %1$s</string>
+    <plurals name="link_asks">
+        <item quantity="other">%1$d permintaan menunggu</item>
+    </plurals>
+
+    <!-- Permintaan -->
+    <string name="ask_channel">Permintaan agen</string>
+    <string name="ask_channel_quiet">Permintaan agen, senyap</string>
+    <string name="agent_asks">%1$s minta %2$s</string>
+    <string name="agent_question">%1$s bertanya</string>
+    <string name="agent_plan">%1$s punya rencana</string>
+    <string name="agent_locked">Agen menunggu jawabanmu</string>
+    <string name="deny">Tolak</string>
+    <string name="allow">Izinkan</string>
+    <string name="allow_title">Izinkan di laptop</string>
+    <string name="confirm_no_lock">Pasang kunci layar dulu: mengizinkan butuh sidik jari atau PIN</string>
+    <string name="request_gone">Permintaan ini sudah dijawab atau kedaluwarsa</string>
+    <string name="request_cut">Permintaannya lebih dari 1.500 karakter. Sisanya ada di laptop, jadi hanya laptop yang bisa mengizinkan</string>
+    <string name="request_read">Baca semua</string>
+    <string name="similar_allow">Izinkan sejenis 10 menit</string>
+    <string name="similar_short">Sejenis</string>
+    <string name="similar_note">Izinkan sejenis juga mengizinkan permintaan serupa di sesi ini selama 10 menit tanpa bertanya: %1$s</string>
+    <string name="similar_what">Izinkan sejenis 10 menit: %1$s</string>
+    <string name="similar_left">sisa %1$d menit</string>
+    <string name="always_allow">Selalu izinkan di sesi ini</string>
+    <string name="always_note">Selalu izinkan: permintaan yang persis sama lewat tanpa bertanya sampai sesi berakhir.</string>
+    <string name="always_what">Selalu izinkan di sesi ini: %1$s</string>
+    <string name="ask_pick_any">Pilih beberapa</string>
+    <string name="ask_pick_one">Pilih satu</string>
+    <string name="ask_other">Jawaban lain (boleh kosong)</string>
+    <string name="ask_send">Kirim</string>
+    <string name="ask_answer">Jawab</string>
+    <string name="ask_terminal">Jawab di terminal</string>
+    <string name="ask_terminal_note">Atau jawab lewat prompt di terminal laptop.</string>
+    <string name="plan_cut">Rencana terlalu panjang untuk HP. Baca utuh di terminal.</string>
+    <string name="plan_feedback">Masukan</string>
+    <string name="plan_feedback_hint">Apa yang perlu diubah (boleh kosong)</string>
+    <string name="plan_keep">Lanjut rencanakan</string>
+    <string name="plan_approve">Setujui rencana</string>
+    <string name="plan_read">Baca rencana</string>
+    <string name="island_collapse">Kecilkan</string>
+    <string name="island_all_options">Semua %1$d pilihan…</string>
+    <plurals name="island_waiting">
+        <item quantity="other">%1$d agen menunggu</item>
+    </plurals>
+
+    <!-- Selesai -->
+    <string name="done_title">%1$s selesai</string>
+    <string name="done_failed_title">%1$s berhenti karena error</string>
+    <string name="done_public">Agen selesai</string>
+    <string name="done_reply">Balas</string>
+    <string name="done_stop">Biarkan berhenti</string>
+    <string name="done_send">Kirim</string>
+    <string name="done_reply_label">Balas ke %1$s</string>
+    <string name="done_reply_hint">Apa yang harus dikerjakan berikutnya?</string>
+    <string name="done_reply_note">Dikirim ke agen sebagai instruksi berikutnya, setelah sidik jari atau kunci layar. Agen menunggu sampai %1$s.</string>
+    <string name="done_reply_empty">Ketik sesuatu dulu</string>
+    <string name="done_reply_confirm">Kirim ini ke agen?</string>
+    <string name="done_reply_failed">Balasan tidak sampai ke laptop</string>
+    <string name="done_not_waiting">Agen tidak menunggu balasan. Supaya bisa membalas dari HP, nyalakan Balas agen yang selesai di pengaturan agent-bridge di laptop.</string>
+    <string name="done_gone">Giliran ini sudah tidak ada di laptop.</string>
+    <string name="done_channel">Agen selesai</string>
+    <string name="done_channel_quiet">Agen selesai, senyap</string>
+
+    <!-- Sesi dan antrean perintah -->
+    <string name="session_gone">Sesi ini sudah berakhir.</string>
+    <string name="session_similar">Izin sejenis aktif</string>
+    <string name="state_working">bekerja</string>
+    <string name="state_waiting">menunggu</string>
+    <string name="state_done">selesai</string>
+    <string name="state_ready">siap</string>
+    <string name="queue_title">Kirim perintah</string>
+    <string name="queue_hint">Instruksi berikutnya untuk agen</string>
+    <string name="queue_send">Kirim</string>
+    <string name="queue_note">Agen menjalankannya begitu gilirannya selesai (paling banyak 5 antre, masing-masing 30 menit). Butuh sidik jari atau kunci layar.</string>
+    <string name="queue_waiting">Dalam antrean</string>
+    <string name="queue_confirm">Kirim perintah ini ke agen?</string>
+    <string name="queue_sent">Perintah terkirim</string>
+    <string name="queue_failed">Perintah tidak sampai ke laptop</string>
+    <string name="queue_full">Sudah ada 5 perintah yang menunggu</string>
+    <string name="queue_claude_only">Hanya sesi Claude Code yang bisa menerima perintah dari HP.</string>
+    <string name="queue_off">Perintah dari HP dimatikan di pengaturan agent-bridge di laptop.</string>
+    <string name="queue_old">Perbarui agent-bridge di laptop untuk mengirim perintah dari HP.</string>
+    <plurals name="queue_n">
+        <item quantity="other">%1$d perintah antre</item>
+    </plurals>
+</resources>

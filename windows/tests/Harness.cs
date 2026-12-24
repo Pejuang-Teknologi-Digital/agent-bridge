@@ -1,0 +1,478 @@
+// Agent Bridge (Windows) test harness: no window, temp homes only.
+// Build and run: tests\run.cmd
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Threading;
+
+namespace AgentBridge
+{
+    static class Harness
+    {
+        static int pass, fail;
+        static string root;
+
+        static void Ok(bool cond, string what)
+        {
+            if (cond) { pass++; Console.WriteLine("  ok   " + what); }
+            else { fail++; Console.WriteLine("  FAIL " + what); }
+        }
+
+        static void Eq(object want, object got, string what)
+        {
+            bool same = Equals(want, got);
+            Ok(same, what + (same ? "" : "\n         want: " + want + "\n         got:  " + got));
+        }
+
+        static int Main()
+        {
+            root = Path.Combine(Path.GetTempPath(), "ab-harness-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            Directory.CreateDirectory(root);
+            // Isolated settings dir and agent home: never the real %APPDATA%, ~/.claude, ~/.codex, ~/.gemini
+            Environment.SetEnvironmentVariable("AGENT_BRIDGE_HOME", Path.Combine(root, "appdata"));
+            Environment.SetEnvironmentVariable("AGENT_BRIDGE_USERHOME", Path.Combine(root, "home"));
+            Environment.SetEnvironmentVariable("CODEX_HOME", null);
+            Directory.CreateDirectory(Path.Combine(root, "home"));
+            Console.WriteLine("temp: " + root);
+            Ok(Config.TestMode && Config.Dir.StartsWith(root) && Config.Home.StartsWith(root), "isolated dirs");
+            var steps = new Action[] { HookOutput, QueueAtStop, PhoneWire, ClaudeCoexist, CommandCoexist, RelayHeaders, PairLinks, RelayCli, BakedDefaults };
+            foreach (var s in steps)
+            {
+                Console.WriteLine(s.Method.Name);
+                try { s(); }
+                catch (Exception ex) { fail++; Console.WriteLine("  FAIL exception: " + ex); }
+            }
+            try { Directory.Delete(root, true); } catch (Exception) { }
+            Console.WriteLine();
+            Console.WriteLine(pass + " ok, " + fail + " failed");
+            return fail == 0 ? 0 : 1;
+        }
+
+        // 1. Hook stdout JSON
+        static void HookOutput()
+        {
+            var allow = new Approval { Event = "PermissionRequest" };
+            allow.Answer("allow");
+            Eq("{\"hookSpecificOutput\":{\"hookEventName\":\"PermissionRequest\",\"decision\":{\"behavior\":\"allow\"}}}", AgentHub.Decision(allow), "permission allow");
+            var deny = new Approval { Event = "PermissionRequest" };
+            deny.Answer("deny");
+            Eq("{\"hookSpecificOutput\":{\"hookEventName\":\"PermissionRequest\",\"decision\":{\"behavior\":\"deny\",\"message\":\"Ditolak dari Agent Bridge.\"}}}", AgentHub.Decision(deny), "permission deny");
+            var term = new Approval { Event = "PermissionRequest" };
+            term.Answer(null);
+            Eq("", AgentHub.Decision(term), "terminal = empty stdout");
+            Eq("{\"decision\":\"block\",\"reason\":\"lanjut \\\"tes\\\"\\nbaris 2\"}", AgentReply.Output("lanjut \"tes\"\nbaris 2"), "stop block output");
+            Eq("", AgentReply.Output(""), "stop without text = empty");
+
+            // AskUserQuestion answered on the island
+            var input = Json.Parse("{\"questions\":[{\"question\":\"Pakai DB apa?\",\"header\":\"DB\",\"multiSelect\":false,\"options\":[{\"label\":\"Postgres\",\"description\":\"\"},{\"label\":\"SQLite\",\"description\":\"\"}]}]}") as Dictionary<string, object>;
+            var q = new Approval { Event = "PreToolUse" };
+            AgentAsk.Prepare(q, "AskUserQuestion", input);
+            q.Picked[0].Add(1);
+            var answers = AgentAsk.Answers(q);
+            Ok(answers != null && answers["Pakai DB apa?"] == "SQLite", "question answers");
+            q.Answer("allow", answers);
+            var o = Json.Parse(AgentHub.Decision(q)) as Dictionary<string, object>;
+            var hso = Json.Obj(o, "hookSpecificOutput");
+            Eq("PreToolUse", Json.Str(hso, "hookEventName"), "question output event");
+            Ok(AgentHub.Decision(q).Contains("SQLite"), "question output carries the answer");
+
+            // Plan approve
+            var p = new Approval { Event = "PreToolUse" };
+            AgentAsk.Prepare(p, "ExitPlanMode", Json.Parse("{\"plan\":\"# Rencana\\n1. tes\"}") as Dictionary<string, object>);
+            Eq("plan", p.Kind, "plan kind");
+            p.Answer("allow");
+            Ok(Json.Parse(AgentHub.Decision(p)) != null, "plan output is JSON");
+        }
+
+        static string Post(int port, string token, string path, string body, out int status)
+        {
+            using (var c = new TcpClient())
+            {
+                c.Connect(IPAddress.Loopback, port);
+                c.ReceiveTimeout = 15000;
+                var s = c.GetStream();
+                var bytes = Encoding.UTF8.GetBytes(body);
+                var head = "POST " + path + " HTTP/1.1\r\nHost: 127.0.0.1\r\n" + (token != null ? "X-Bridge-Token: " + token + "\r\n" : "") +
+                           "Content-Type: application/json\r\nContent-Length: " + bytes.Length + "\r\nConnection: close\r\n\r\n";
+                var hb = Encoding.ASCII.GetBytes(head);
+                s.Write(hb, 0, hb.Length);
+                s.Write(bytes, 0, bytes.Length);
+                var ms = new MemoryStream();
+                var buf = new byte[4096];
+                int n;
+                while ((n = s.Read(buf, 0, buf.Length)) > 0) ms.Write(buf, 0, n);
+                string all = Encoding.UTF8.GetString(ms.ToArray());
+                status = int.Parse(all.Substring(9, 3));
+                int at = all.IndexOf("\r\n\r\n");
+                return at > 0 ? all.Substring(at + 4) : "";
+            }
+        }
+
+        static string Ev(string name, string session, string extra = "")
+        {
+            return "{\"hook_event_name\":\"" + name + "\",\"session_id\":\"" + session + "\",\"cwd\":\"C:\\\\proj\\\\demo\"" + extra + "}";
+        }
+
+        // 2. Phone command queue delivered at the session's next Stop, through a real hook server
+        static void QueueAtStop()
+        {
+            var m = new Manager();
+            int port = AgentHub.FreePort();
+            const string token = "tok-0123456789abcdef0123456789";
+            var hub = new AgentHub(port, token, 5) { Received = m.OnHook, Expired = m.DropApproval, HoldEnded = m.HoldOver, TakeQueued = m.TakeQueued };
+            Ok(hub.Start(), "hub on 127.0.0.1:" + port);
+            int st;
+            try
+            {
+                Eq("", Post(port, token, "/hook", Ev("UserPromptSubmit", "s1"), out st), "prompt answered empty");
+                Eq(200, st, "prompt 200");
+                Post(port, "wrong", "/hook", Ev("Stop", "s1"), out st);
+                Eq(403, st, "wrong token 403");
+                Post(port, null, "/hook", Ev("Stop", "s1"), out st);
+                Eq(403, st, "no token 403");
+
+                var s1 = m.Sessions.Find(x => x.Id == "s1");
+                Ok(s1 != null && s1.State == AgentState.Working && s1.TakesCommands, "session working");
+                m.PhoneQueue(s1.Handle, "  jalankan tes\u200B  ");
+                m.PhoneQueue(s1.Handle, "lalu commit");
+                var q = m.QueueOf(s1);
+                Eq(2, q.Count, "two queued");
+                Eq("jalankan tes", q[0].Text, "text cleaned (trim, hidden chars)");
+                var state = Json.Parse(m.StateJson()) as Dictionary<string, object>;
+                Eq(4, (int)Json.Num(state, "pv", 0), "state pv 4");
+                Ok(Json.True(state, "queueOn"), "state queueOn");
+                var ss = Json.Arr(state, "sessions");
+                var sq = Json.Arr(ss[0], "queue");
+                Eq(2, sq.Length, "state sessions[].queue");
+                Eq("jalankan tes", Json.Str(sq[0], "text"), "queue item text");
+                Ok(Json.Num(sq[0], "id", 0) > 0 && Json.Num(sq[0], "at", 0) > 0, "queue item id/at");
+                Ok(Json.True(ss[0], "commands"), "claude session takes commands");
+
+                // Stop 1: first command, Claude continues
+                string out1 = Post(port, token, "/hook", Ev("Stop", "s1", ",\"stop_hook_active\":false"), out st);
+                Eq("{\"decision\":\"block\",\"reason\":\"jalankan tes\"}", out1, "stop 1 delivers first command");
+                Eq(AgentState.Working, s1.State, "session back to working");
+                Eq(Lang.T("Perintah dari HP"), s1.Activity, "activity: from phone");
+                // Stop 2 (stop_hook_active): second command
+                string out2 = Post(port, token, "/hook", Ev("Stop", "s1", ",\"stop_hook_active\":true"), out st);
+                Eq("{\"decision\":\"block\",\"reason\":\"lalu commit\"}", out2, "stop 2 delivers second command");
+                // Stop 3: queue empty, normal stop (no loop)
+                Eq("", Post(port, token, "/hook", Ev("Stop", "s1", ",\"stop_hook_active\":true"), out st), "stop 3 empty: agent stops");
+                Eq(AgentState.Done, s1.State, "session done");
+
+                // Limits: 5 items, 4000 chars, 30 minutes
+                for (int i = 0; i < 7; i++) m.PhoneQueue(s1.Handle, "cmd " + i);
+                Eq(5, m.QueueOf(s1).Count, "max 5 queued");
+                m.QueueCancel(m.QueueOf(s1)[0].Id);
+                Eq(4, m.QueueOf(s1).Count, "queue_cancel removes");
+                Eq("cmd 1", m.QueueOf(s1)[0].Text, "cancel took the right one");
+                foreach (var x in m.QueueOf(s1)) x.AtUtc = DateTime.UtcNow.AddMinutes(-31);
+                Eq(0, m.QueueOf(s1).Count, "expired after 30 min");
+                Eq(null, m.TakeQueued("s1"), "nothing to deliver after expiry");
+                m.PhoneQueue(s1.Handle, new string('x', 5000));
+                Eq(4000, m.QueueOf(s1)[0].Text.Length, "text capped at 4000");
+                m.PhoneQueue(s1.Handle, "   ");
+                Eq(1, m.QueueOf(s1).Count, "blank text ignored");
+
+                // Codex session: no Stop continuation, queue refused
+                Post(port, token, "/hook/codex", Ev("UserPromptSubmit", "c1"), out st);
+                var c1 = m.Sessions.Find(x => x.Id == "c1");
+                Ok(c1 != null && !c1.TakesCommands, "codex session, commands=false");
+                m.PhoneQueue(c1.Handle, "halo");
+                Eq(0, m.QueueOf(c1).Count, "codex queue refused");
+                // Unknown handle ignored
+                m.PhoneQueue(999999, "halo");
+
+                // Queue switched off: nothing taken
+                bool on = true;
+                m.QueueOn = () => on;
+                m.PhoneQueue(s1.Handle, "nanti");
+                on = false;
+                Eq("", Post(port, token, "/hook", Ev("Stop", "s1"), out st), "queue off: stop not blocked");
+                on = true;
+
+                // SessionEnd clears the queue
+                Post(port, token, "/hook", Ev("SessionEnd", "s1"), out st);
+                Eq(0, m.QueueOf(s1).Count, "session end clears queue");
+
+                // Permission card answered on the island
+                Post(port, token, "/hook", Ev("UserPromptSubmit", "s2"), out st);
+                string perm = null;
+                var t = new Thread(() => { int s; perm = Post(port, token, "/hook", Ev("PermissionRequest", "s2", ",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"npm test\"}"), out s); });
+                t.Start();
+                for (int i = 0; i < 100 && m.Approvals.Count == 0; i++) Thread.Sleep(30);
+                Eq(1, m.Approvals.Count, "approval card shown");
+                var a = m.Approvals[0];
+                Eq("npm test", a.Key, "card key");
+                Ok(a.Similar != null, "similar pattern offered");
+                m.AllowSimilar(a.Id);
+                t.Join(5000);
+                Ok(perm != null && perm.Contains("\"behavior\":\"allow\""), "island allow reaches hook");
+                // Same pattern within 10 minutes: allowed at once
+                string again = Post(port, token, "/hook", Ev("PermissionRequest", "s2", ",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"npm test -- --watch=false\"}"), out st);
+                Ok(again.Contains("\"behavior\":\"allow\""), "similar 10 min auto-allows");
+            }
+            finally { hub.Stop(); }
+        }
+
+        // Phone side of /phone/*: pairing, sealed decide with queue/queue_cancel, harmless push/put/get
+        static string Call(PhoneLink link, byte[] k, string path, string json, out int status)
+        {
+            string time = Fmt.UnixMs(DateTime.UtcNow).ToString(), nonce = Guid.NewGuid().ToString("N");
+            string body = PhoneLink.Seal(k, json);
+            var h = new Dictionary<string, string> { { "X-Tepi-Time", time }, { "X-Tepi-Nonce", nonce }, { "X-Tepi-Mac", PhoneLink.Mac(k, "POST\n" + path + "\n" + time + "\n" + nonce + "\n" + body) } };
+            var ans = link.Handle("POST", path, h, Encoding.UTF8.GetBytes(body));
+            status = ans.Status;
+            if (ans.Status != 200) return null;
+            Ok(ans.Mac == PhoneLink.Mac(k, "reply\n" + nonce + "\n" + ans.Body), path + " reply mac");
+            return PhoneLink.Open(k, ans.Body);
+        }
+
+        static void PhoneWire()
+        {
+            var m = new Manager();
+            var link = new PhoneLink { PollMs = 200 };
+            m.Phone = link;
+            link.Queued = m.PhoneQueue;
+            link.QueueCancelled = m.QueueCancel;
+            link.Decided = m.PhoneDecide;
+            Ok(!link.Listening, "no LAN listener unless asked");
+            string code = link.NewCode();
+            int st;
+            var bad = Call(link, PhoneLink.Derive("AAAA-BBBB-CCCC"), "/phone/pair", "{\"device\":\"x\"}", out st);
+            Eq(403, st, "wrong code 403");
+            var k = PhoneLink.Derive(code);
+            var pr = Json.Parse(Call(link, k, "/phone/pair", "{\"device\":\"Tes HP\"}", out st)) as Dictionary<string, object>;
+            Ok(pr != null && Json.True(pr, "ok"), "paired");
+            Ok(link.IsPaired && File.Exists(Path.Combine(Config.Dir, "phone.key")), "phone.key saved (DPAPI)");
+            Ok(!File.ReadAllText(Path.Combine(Config.Dir, "phone.key")).Contains("Tes HP"), "phone.key not plain text");
+
+            var hev = new HookEvent { Name = "UserPromptSubmit", SessionId = "p1", Data = Json.Parse(Ev("UserPromptSubmit", "p1")) as Dictionary<string, object> };
+            m.OnHook(hev);
+            int handle = m.Sessions[0].Handle;
+            Eq("{\"ok\":true}", Call(link, k, "/phone/decide", "{\"queue\":{\"session\":" + handle + ",\"text\":\"tes dari HP\"}}", out st), "decide queue ok");
+            var ev = Json.Parse(Call(link, k, "/phone/events", "{\"since\":-1}", out st)) as Dictionary<string, object>;
+            var ss = Json.Arr(Json.Obj(ev, "s"), "sessions");
+            var q = Json.Arr(ss[0], "queue");
+            Eq(1, q.Length, "events: queue item");
+            Eq("tes dari HP", Json.Str(q[0], "text"), "events: queue text");
+            Eq(0, Json.Arr(ev, "o").Length, "events: o = []");
+            Ok(Json.Encode(ev).Contains("\"o\":[]"), "o is an empty array");
+            Call(link, k, "/phone/decide", "{\"queue_cancel\":" + (int)Json.Num(q[0], "id", 0) + "}", out st);
+            Eq(0, m.QueueOf(m.Sessions[0]).Count, "decide queue_cancel");
+            Eq("{\"ok\":true}", Call(link, k, "/phone/push", "{\"battery\":50}", out st), "push ok:true");
+            Eq("{\"ok\":false}", Call(link, k, "/phone/put", "{\"name\":\"a.txt\"}", out st), "put ok:false");
+            Eq("{\"ok\":false}", Call(link, k, "/phone/get", "{\"id\":1}", out st), "get ok:false");
+            Call(link, k, "/phone/nope", "{}", out st);
+            Eq(404, st, "unknown path 404");
+            link.Forget();
+            Ok(!link.IsPaired, "forget");
+        }
+
+        static void Write(string file, string text)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(file));
+            File.WriteAllText(file, text, new UTF8Encoding(false));
+        }
+
+        static int Count(string text, string needle)
+        {
+            int n = 0;
+            for (int i = text.IndexOf(needle); i >= 0; i = text.IndexOf(needle, i + needle.Length)) n++;
+            return n;
+        }
+
+        // 3a. Claude Code settings.json next to Tepi and the Go build
+        static void ClaudeCoexist()
+        {
+            string file = Path.Combine(Config.Home, ".claude", "settings.json");
+            Write(file, @"{
+  ""model"": ""opus"",
+  ""hooks"": {
+    ""PreToolUse"": [
+      { ""hooks"": [ { ""type"": ""http"", ""url"": ""http://127.0.0.1:47821/hook"", ""headers"": { ""X-Tepi-Token"": ""tepi-secret"" }, ""timeout"": 130 } ] },
+      { ""matcher"": ""Bash"", ""hooks"": [ { ""type"": ""command"", ""command"": ""echo mine"" } ] }
+    ],
+    ""Stop"": [
+      { ""hooks"": [ { ""type"": ""command"", ""shell"": ""bash"", ""command"": ""curl -s -H 'X-Tepi-Token: tepi-secret' --data-binary @- http://127.0.0.1:47821/hook; exit 0"" } ] },
+      { ""hooks"": [ { ""type"": ""command"", ""shell"": ""bash"", ""command"": ""curl -s -m 630 -H 'Expect:' -H 'X-Bridge-Token: go-old' -H 'Content-Type: application/json' --data-binary @- http://127.0.0.1:31111/hook; exit 0"", ""timeout"": 670 } ] }
+    ],
+    ""PermissionRequest"": [
+      { ""hooks"": [ { ""type"": ""http"", ""url"": ""http://127.0.0.1:31111/hook"", ""headers"": { ""X-Bridge-Token"": ""go-old"" }, ""timeout"": 130 },
+                     { ""type"": ""command"", ""command"": ""echo shared-group"" } ] }
+    ]
+  }
+}");
+            Write(Path.Combine(Config.Home, ".claude-kerja", "settings.json"), "{}");
+            Eq(2, HookSetup.Profiles().Count, "two Claude profiles");
+            Ok(HookSetup.HasAny(), "Go build entry counts as ours");
+            const int port = 40123;
+            const string token = "ab-token-xyz";
+            Eq(null, HookSetup.Install(port, token), "install");
+            string after = File.ReadAllText(file);
+            Ok(HookSetup.Installed(port, token), "installed in every profile");
+            Eq(2, Count(after, "X-Tepi-Token"), "Tepi entries untouched (2)");
+            Ok(after.Contains("echo mine") && after.Contains("\"model\": \"opus\""), "user hook and settings kept");
+            Ok(after.Contains("echo shared-group"), "other handler in a shared group kept");
+            Ok(!after.Contains("go-old") && !after.Contains("31111"), "old Go entry replaced, not duplicated");
+            Eq(HookSetup.Events.Length, Count(after, "X-Bridge-Token"), "one agent-bridge handler per event");
+            Ok(after.Contains("curl -s -m 630 -H 'Expect:' -H 'X-Bridge-Token: ab-token-xyz' -H 'Content-Type: application/json' --data-binary @- http://127.0.0.1:40123/hook; exit 0"), "Stop command matches the Go build");
+            Ok(File.Exists(file + HookSetup.BackupSuffix), "backup written");
+            var parsed = HookSetup.Load(file);
+            var stopH = Json.Obj(parsed, "hooks");
+            var lastStop = Json.Arr(stopH, "Stop");
+            var ours = Json.Arr(lastStop[lastStop.Length - 1], "hooks")[0];
+            Eq(640, (int)Json.Num(ours, "timeout", 0), "Stop hook timeout 640 (Go: StopHookTimeout)");
+            // Reinstall is idempotent
+            HookSetup.Install(port, token);
+            Eq(HookSetup.Events.Length, Count(File.ReadAllText(file), "X-Bridge-Token"), "reinstall idempotent");
+
+            HookSetup.Remove();
+            string gone = File.ReadAllText(file);
+            Eq(0, Count(gone, "X-Bridge-Token"), "remove: ours gone");
+            Eq(2, Count(gone, "X-Tepi-Token"), "remove: Tepi entries kept");
+            Ok(gone.Contains("echo mine") && gone.Contains("echo shared-group"), "remove: user hooks kept");
+            Ok(!HookSetup.HasAny(), "nothing of ours left");
+        }
+
+        // 3b. Command agents (Codex) next to Tepi's "--relay" and the Go build's "--ab-relay"
+        static void CommandCoexist()
+        {
+            string file = Path.Combine(Config.Home, ".codex", "hooks.json");
+            Write(file, @"{
+  ""hooks"": {
+    ""Stop"": [
+      { ""hooks"": [ { ""type"": ""command"", ""command"": ""C:\\Tepi\\Tepi.exe --relay codex"", ""timeout"": 10 } ] },
+      { ""hooks"": [ { ""type"": ""command"", ""command"": ""C:\\Go\\agent-bridge.exe --ab-relay codex"", ""timeout"": 10 } ] }
+    ],
+    ""PermissionRequest"": [
+      { ""matcher"": ""*"", ""hooks"": [ { ""type"": ""command"", ""command"": ""C:\\Tepi\\Tepi.exe --relay codex --reply"", ""timeout"": 130 } ] }
+    ]
+  }
+}");
+            AgentSetup.ExeOverride = @"C:\Apps\AgentBridge\AgentBridge.exe";
+            Ok(AgentSetup.Present("codex"), "codex present (fake home)");
+            Ok(AgentSetup.HasAny("codex"), "Go build's --ab-relay counts as ours");
+            Eq(null, AgentSetup.Install("codex"), "install codex");
+            string after = File.ReadAllText(file);
+            Ok(AgentSetup.Installed("codex"), "codex installed");
+            Eq(2, Count(after, "--relay codex"), "Tepi --relay entries untouched");
+            Ok(!after.Contains("agent-bridge.exe"), "Go entry replaced");
+            Eq(AgentKinds.Find("codex").Hooks.Length, Count(after, "--ab-relay codex"), "one --ab-relay per event");
+            Ok(after.Contains(@"C:\\Apps\\AgentBridge\\AgentBridge.exe --ab-relay codex --reply"), "PermissionRequest uses --reply");
+            AgentSetup.Remove("codex");
+            string gone = File.ReadAllText(file);
+            Eq(0, Count(gone, "--ab-relay"), "remove: ours gone");
+            Eq(2, Count(gone, "--relay codex"), "remove: Tepi kept");
+
+            // Gemini: settings kept, handler name agent-bridge
+            string gfile = Path.Combine(Config.Home, ".gemini", "settings.json");
+            Write(gfile, "{\"theme\":\"dark\"}");
+            Eq(null, AgentSetup.Install("gemini"), "install gemini");
+            string g = File.ReadAllText(gfile);
+            Ok(g.Contains("\"name\": \"agent-bridge\"") && g.Contains("cmd /c C:\\\\Apps\\\\AgentBridge\\\\AgentBridge.exe --ab-relay gemini --json"), "gemini handler like the Go build");
+            AgentSetup.Remove("gemini");
+            Ok(File.ReadAllText(gfile).Contains("\"theme\": \"dark\"") && !File.ReadAllText(gfile).Contains("ab-relay"), "gemini remove keeps settings");
+            AgentSetup.ExeOverride = null;
+        }
+
+        // 4. Relay: X-Relay-Team (and X-Tepi-Link) on the /link upgrade; 403 shown as a team-code problem
+        static void RelayHeaders()
+        {
+            Ok(!PhoneRelay.TeamOk("short7c") && PhoneRelay.TeamOk("eight8ch") && PhoneRelay.TeamOk(new string('a', 128)) && !PhoneRelay.TeamOk(new string('a', 129)) && !PhoneRelay.TeamOk("has space ok"), "team code 8-128, no spaces");
+            Ok(PhoneRelay.UrlOk("https://relay.domainmu.com") && !PhoneRelay.UrlOk("http://relay.domainmu.com") && !PhoneRelay.UrlOk(""), "relay url https only");
+
+            var srv = new TcpListener(IPAddress.Loopback, 0);
+            srv.Start();
+            int port = ((IPEndPoint)srv.LocalEndpoint).Port;
+            string request = null;
+            var t = new Thread(() =>
+            {
+                using (var c = srv.AcceptTcpClient())
+                {
+                    var s = c.GetStream();
+                    var buf = new byte[8192];
+                    var sb = new StringBuilder();
+                    while (!sb.ToString().Contains("\r\n\r\n")) { int n = s.Read(buf, 0, buf.Length); if (n <= 0) break; sb.Append(Encoding.ASCII.GetString(buf, 0, n)); }
+                    request = sb.ToString();
+                    var r = Encoding.ASCII.GetBytes("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    s.Write(r, 0, r.Length);
+                }
+            });
+            t.Start();
+            var link = new PhoneLink();
+            string secret = PhoneRelay.NewSecret();
+            var relay = new PhoneRelay(link, "http://127.0.0.1:" + port, secret, "tim-pejuang-01");
+            relay.Start();
+            t.Join(10000);
+            for (int i = 0; i < 100 && relay.LastError == null; i++) Thread.Sleep(50);
+            relay.Stop();
+            srv.Stop();
+            Ok(request != null, "relay dialled");
+            if (request == null) return;
+            string id = PhoneRelay.LinkId(secret);
+            Ok(request.StartsWith("GET /link?id=" + id + " HTTP/1.1"), "GET /link?id=<32 hex>");
+            Eq(32, id.Length, "link id 32 hex");
+            Ok(request.Contains("\r\nX-Relay-Team: tim-pejuang-01\r\n"), "X-Relay-Team header sent");
+            Ok(request.Contains("\r\nX-Tepi-Link: " + secret + "\r\n"), "X-Tepi-Link header sent");
+            Ok(request.IndexOf("Upgrade: websocket", StringComparison.OrdinalIgnoreCase) >= 0, "websocket upgrade");
+            Eq(Lang.T("relay menolak (403): cek kode tim"), relay.LastError, "403 explained");
+            Ok(!relay.Connected, "not connected after 403");
+
+            var none = new PhoneRelay(link, "https://relay.domainmu.com", secret, "");
+            Ok(!none.UpgradeHeaders().ContainsKey(PhoneRelay.TeamHeader), "no team code: no header");
+            Eq("wss://relay.domainmu.com/link?id=" + id, none.LinkUrl, "wss url");
+            Eq("https://relay.domainmu.com/x/" + id, none.Base, "relay base for the phone");
+        }
+
+        // QR: agentbridge://, a= only with the LAN listener
+        static void PairLinks()
+        {
+            string r = "https://relay.domainmu.com/x/0123456789abcdef0123456789abcdef";
+            Eq("agentbridge://pair?c=ABCD-EFGH-JKMN&r=" + Uri.EscapeDataString(r), PhoneLink.PairLink(null, 0, "ABCD-EFGH-JKMN", r), "relay-only QR has no a=");
+            Eq("agentbridge://pair?a=192.168.1.5:40000,10.0.0.2:40000&c=ABCD-EFGH-JKMN&r=" + Uri.EscapeDataString(r),
+               PhoneLink.PairLink(new List<string> { "192.168.1.5", "10.0.0.2" }, 40000, "ABCD-EFGH-JKMN", r), "LAN + relay QR");
+            Eq("agentbridge://pair?a=192.168.1.5:40000&c=ABCD-EFGH-JKMN", PhoneLink.PairLink(new List<string> { "192.168.1.5" }, 40000, "ABCD-EFGH-JKMN", null), "LAN-only QR");
+            Ok(Qr.Encode(PhoneLink.PairLink(null, 0, "ABCD-EFGH-JKMN", r)) != null, "QR encodes");
+        }
+
+        // --ab-relay CLI: event name injection and posting with the token
+        static void RelayCli()
+        {
+            Eq("{\"hook_event_name\":\"Stop\",\"a\":1}", Encoding.UTF8.GetString(Relay.WithEvent(Encoding.UTF8.GetBytes("{\"a\":1}"), "Stop")), "WithEvent");
+            Eq("{\"hook_event_name\":\"Stop\"}", Encoding.UTF8.GetString(Relay.WithEvent(Encoding.UTF8.GetBytes("{}"), "Stop")), "WithEvent empty object");
+            var m = new Manager();
+            int port = AgentHub.FreePort();
+            var hub = new AgentHub(port, "cli-token-1234567890", 5) { Received = m.OnHook, TakeQueued = m.TakeQueued };
+            hub.Start();
+            try
+            {
+                Eq("", Relay.Post(port, "cli-token-1234567890", "/hook/codex", Encoding.UTF8.GetBytes(Ev("UserPromptSubmit", "r1")), 3000), "relay post answered");
+                Ok(m.Sessions.Exists(s => s.Id == "r1" && s.Agent == "codex"), "codex event arrived as /hook/codex");
+                Eq("", Relay.Post(port, "bad", "/hook/codex", Encoding.UTF8.GetBytes(Ev("Stop", "r1")), 3000), "bad token: empty, no error");
+                Eq("", Relay.Post(1, "x", "/hook", new byte[0], 500), "closed port: empty, no error");
+            }
+            finally { hub.Stop(); }
+        }
+
+        // Build-time defaults: empty locally (BuildDefaults.cs from build.cmd), config defaults follow
+        static void BakedDefaults()
+        {
+            var c = new Config();
+            Eq(Baked.Has, c.RelayOn, "relayOn default follows baked defaults");
+            Eq(!Baked.Has, c.LanOn, "LAN default off only with baked defaults");
+            Console.WriteLine("  info baked defaults present: " + Baked.Has);
+            c.HookPort = 1234;
+            c.Set("someGoKey", "kept");
+            c.Save();
+            var again = new Config();
+            Ok(again.HookPort == 1234 && again.Str("someGoKey", "") == "kept", "config.json round-trip keeps unknown keys");
+            Secrets.Save(Secrets.Team, "tim-pejuang-01");
+            Eq("tim-pejuang-01", Secrets.Load(Secrets.Team), "relay.team DPAPI round-trip");
+            Ok(!File.ReadAllText(Path.Combine(Config.Dir, "relay.team")).Contains("pejuang"), "relay.team not plain text");
+        }
+    }
+}

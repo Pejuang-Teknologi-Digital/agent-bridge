@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>AgentBridge</string>
+  <key>CFBundleDisplayName</key><string>agent-bridge</string>
+  <key>CFBundleIdentifier</key><string>id.pejuangteknologi.agentbridge</string>
+  <key>CFBundleExecutable</key><string>agent-bridge</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>__VERSION__</string>
+  <key>CFBundleVersion</key><string>__VERSION__</string>
+  <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <!-- Menu bar only: no Dock icon, no app menu -->
+  <key>LSUIElement</key><true/>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSLocalNetworkUsageDescription</key><string>agent-bridge menerima permintaan dari HP di jaringan lokal.</string>
+</dict>
+</plist>

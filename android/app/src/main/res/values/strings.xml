@@ -1,0 +1,174 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">Agent Bridge</string>
+
+    <!-- Common -->
+    <string name="back">Back</string>
+    <string name="cancel">Cancel</string>
+    <string name="choose">Choose</string>
+    <string name="close">Close</string>
+    <string name="open">Open</string>
+    <string name="later">Later</string>
+    <string name="skip">Skip</string>
+    <string name="grant">Allow</string>
+    <string name="on">On</string>
+    <string name="off">Off</string>
+    <string name="laptop">Laptop</string>
+    <string name="no_browser">No app on this phone opens links</string>
+    <string name="s_s">%1$d s</string>
+    <string name="s_m">%1$d min</string>
+
+    <!-- First run -->
+    <string name="setup_step">Step %1$d of %2$d</string>
+    <string name="setup_notify">Notifications</string>
+    <string name="setup_notify_why">So agent prompts reach you even when the phone is locked.</string>
+    <string name="setup_overlay">Show over other apps</string>
+    <string name="setup_overlay_why">So the prompt card appears at the top of the screen, whatever app is open.</string>
+    <string name="setup_battery">Run in the background</string>
+    <string name="setup_battery_why">So Android does not pause the connection while the screen is off.</string>
+    <string name="scan_title">Scan the QR on the laptop</string>
+    <string name="scan_why">On the laptop: tray icon › Pair phone. Point the camera at the QR, that\'s all.</string>
+    <string name="scan_qr">Scan QR</string>
+    <string name="qr_unavailable">The scanner needs Google Play services. Type the code instead</string>
+    <string name="qr_bad">This QR is not an Agent Bridge pairing code</string>
+    <string name="pairing_why">Talking to the laptop. This takes a few seconds.</string>
+    <string name="pc_type">Type the code</string>
+    <string name="pc_address_name">Address or link</string>
+    <string name="pc_address">https://…/x/… or 192.168.1.5:52341</string>
+    <string name="pc_code_name">Code</string>
+    <string name="pc_code">XXXX-XXXX-XXXX</string>
+    <string name="pc_pair">Connect</string>
+    <string name="pc_pairing">Connecting</string>
+    <string name="pc_failed">Could not connect. Scan a new code on the laptop (codes last 5 minutes) and check the internet on both.</string>
+    <string name="pc_bad">Use the relay address (https://…) or ip:port; the code has 12 characters</string>
+
+    <!-- Home -->
+    <string name="home_on">Connected ✓</string>
+    <string name="home_waiting">Waiting for the laptop</string>
+    <string name="home_idle">All set. Leave it be: a card appears when an agent asks something.</string>
+    <string name="home_asks">Waiting for you</string>
+    <string name="home_sessions">Agent sessions</string>
+    <string name="home_done">Finished</string>
+    <string name="done_waiting">waiting for a reply</string>
+    <string name="pc_online">Over Wi-Fi to %1$s</string>
+    <string name="pc_online_relay">Over the team relay to %1$s</string>
+    <string name="pc_offline">%1$s is out of reach. Is the laptop on and on the same Wi-Fi?</string>
+    <string name="pc_offline_relay">%1$s is out of reach. Is the laptop on and online?</string>
+    <string name="autostart">Autostart on %1$s</string>
+    <string name="autostart_why">This phone stops background apps after a restart unless Autostart is on for Agent Bridge.</string>
+    <string name="advanced">Advanced</string>
+    <string name="advanced_sub">Island, notifications, permissions, disconnect</string>
+
+    <!-- Advanced -->
+    <string name="adv_behaviour">Behaviour</string>
+    <string name="adv_enabled">Connection</string>
+    <string name="adv_enabled_sub">Keep the link to the laptop open</string>
+    <string name="adv_island">Prompt card on screen</string>
+    <string name="adv_island_sub">A card at the top of the screen; otherwise only notifications</string>
+    <string name="adv_done">When an agent finishes</string>
+    <string name="adv_done_sub">Notification with a summary</string>
+    <string name="adv_boot">Start after restart</string>
+    <string name="adv_boot_sub">Reconnect by itself after the phone restarts or the app updates</string>
+    <string name="adv_permissions">Permissions</string>
+    <string name="adv_granted">Allowed</string>
+    <string name="restricted">Greyed out? Android locks some settings for apps installed outside the Play Store: App info › ⋮ › Allow restricted settings.</string>
+    <string name="disconnect">Disconnect</string>
+    <string name="pc_forget">Disconnect %1$s?</string>
+    <string name="pc_forget_sub">Connecting again takes a new code from the laptop</string>
+    <string name="about">Agent Bridge %1$s · PT Pejuang Teknologi Digital · based on Tepi Android (MIT)</string>
+
+    <!-- Service -->
+    <string name="link_channel">Connection</string>
+    <string name="link_starting">Starting</string>
+    <string name="link_on">Connected to %1$s</string>
+    <string name="link_on_relay">Connected to %1$s over the relay</string>
+    <string name="link_waiting">Waiting for %1$s</string>
+    <plurals name="link_asks">
+        <item quantity="one">%1$d prompt waiting</item>
+        <item quantity="other">%1$d prompts waiting</item>
+    </plurals>
+
+    <!-- Prompts -->
+    <string name="ask_channel">Agent prompts</string>
+    <string name="ask_channel_quiet">Agent prompts, silent</string>
+    <string name="agent_asks">%1$s wants %2$s</string>
+    <string name="agent_question">%1$s asks</string>
+    <string name="agent_plan">%1$s has a plan</string>
+    <string name="agent_locked">An agent is waiting for you</string>
+    <string name="deny">Deny</string>
+    <string name="allow">Allow</string>
+    <string name="allow_title">Allow on the laptop</string>
+    <string name="confirm_no_lock">Set a screen lock first: allowing needs your fingerprint or PIN</string>
+    <string name="request_gone">This request has been answered or has expired</string>
+    <string name="request_cut">The request is longer than 1,500 characters. The rest is on the laptop, so only the laptop can allow it</string>
+    <string name="request_read">Read it all</string>
+    <string name="similar_allow">Allow similar for 10 min</string>
+    <string name="similar_short">Similar</string>
+    <string name="similar_note">Allow similar also allows the same kind of request in this session for 10 minutes, without asking: %1$s</string>
+    <string name="similar_what">Allow similar for 10 minutes: %1$s</string>
+    <string name="similar_left">%1$d min left</string>
+    <string name="always_allow">Always allow in this session</string>
+    <string name="always_note">Always allow: this exact request passes without asking until the session ends.</string>
+    <string name="always_what">Always allow in this session: %1$s</string>
+    <string name="ask_pick_any">Pick any</string>
+    <string name="ask_pick_one">Pick one</string>
+    <string name="ask_other">Other answer (optional)</string>
+    <string name="ask_send">Send</string>
+    <string name="ask_answer">Answer</string>
+    <string name="ask_terminal">Answer in terminal</string>
+    <string name="ask_terminal_note">Or leave it to the prompt in the laptop terminal.</string>
+    <string name="plan_cut">The plan is too long for the phone. Read it whole in the terminal.</string>
+    <string name="plan_feedback">Feedback</string>
+    <string name="plan_feedback_hint">What to change (optional)</string>
+    <string name="plan_keep">Keep planning</string>
+    <string name="plan_approve">Approve plan</string>
+    <string name="plan_read">Read plan</string>
+    <string name="island_collapse">Make small</string>
+    <string name="island_all_options">All %1$d options…</string>
+    <plurals name="island_waiting">
+        <item quantity="one">%1$d agent waiting</item>
+        <item quantity="other">%1$d agents waiting</item>
+    </plurals>
+
+    <!-- Finished -->
+    <string name="done_title">%1$s finished</string>
+    <string name="done_failed_title">%1$s stopped with an error</string>
+    <string name="done_public">Agent finished</string>
+    <string name="done_reply">Reply</string>
+    <string name="done_stop">Just stop</string>
+    <string name="done_send">Send</string>
+    <string name="done_reply_label">Reply to %1$s</string>
+    <string name="done_reply_hint">What should it do next?</string>
+    <string name="done_reply_note">Sent to the agent as its next instruction, after your fingerprint or screen lock. It waits until %1$s.</string>
+    <string name="done_reply_empty">Type something first</string>
+    <string name="done_reply_confirm">Send this to the agent?</string>
+    <string name="done_reply_failed">The reply did not reach the laptop</string>
+    <string name="done_not_waiting">The agent is not waiting for a reply. To reply from the phone, turn on Reply to finished agents in the agent-bridge settings on the laptop.</string>
+    <string name="done_gone">This finished turn is gone from the laptop.</string>
+    <string name="done_channel">Finished agents</string>
+    <string name="done_channel_quiet">Finished agents, silent</string>
+
+    <!-- Session and command queue -->
+    <string name="session_gone">This session has ended.</string>
+    <string name="session_similar">Allowed similar</string>
+    <string name="state_working">working</string>
+    <string name="state_waiting">waiting</string>
+    <string name="state_done">done</string>
+    <string name="state_ready">ready</string>
+    <string name="queue_title">Send a command</string>
+    <string name="queue_hint">Next instruction for the agent</string>
+    <string name="queue_send">Send</string>
+    <string name="queue_note">The agent takes it as soon as its turn ends (at most 5 waiting, each for 30 minutes). Needs your fingerprint or screen lock.</string>
+    <string name="queue_waiting">Queued</string>
+    <string name="queue_confirm">Send this command to the agent?</string>
+    <string name="queue_sent">Command sent</string>
+    <string name="queue_failed">The command did not reach the laptop</string>
+    <string name="queue_full">5 commands are already waiting</string>
+    <string name="queue_claude_only">Only Claude Code sessions take commands from the phone.</string>
+    <string name="queue_off">Commands from the phone are turned off in the agent-bridge settings on the laptop.</string>
+    <string name="queue_old">Update agent-bridge on the laptop to send commands from the phone.</string>
+    <plurals name="queue_n">
+        <item quantity="one">%1$d command queued</item>
+        <item quantity="other">%1$d commands queued</item>
+    </plurals>
+</resources>

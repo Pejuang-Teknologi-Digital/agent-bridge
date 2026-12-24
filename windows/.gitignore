@@ -1,0 +1,3 @@
+build/
+src/BuildDefaults.cs
+*.pdb

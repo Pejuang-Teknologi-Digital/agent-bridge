@@ -1,0 +1,5 @@
+desktop/build/
+dist/
+*.exe
+desktop/agent-bridge
+relay/node_modules/
