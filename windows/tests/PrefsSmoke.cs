@@ -48,7 +48,7 @@ namespace AgentBridge
                             w.MinimumSize = Size.Empty;
                             w.ClientSize = new Size((int)(width * ui) - 16, (int)(700 * ui) - 39);
                             // A small screen (CI runners are 1024x768) clamps the window: that scale can't exist there
-                            if (w.ClientSize.Width < (int)(width * ui) - 24) { Console.WriteLine("  info skip @" + (int)(ui * 100) + "% " + width + " wide: screen too small (" + w.ClientSize.Width + " px)"); continue; }
+                            if (w.Content.Right < (int)(width * ui) - 40) { Console.WriteLine("  info skip @" + (int)(ui * 100) + "% " + width + " wide: screen too small (" + w.Content.Right + " px)"); continue; }
                             var problems = new List<string>();
                             foreach (var page in Prefs.Pages)
                             {
