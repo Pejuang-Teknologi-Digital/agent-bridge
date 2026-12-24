@@ -734,7 +734,7 @@ private class Md(private val paint: TextPaint, private val tint: Int, private va
     private fun link(url: String, st: Int) {
         if (out.length <= st) return
         links = true
-        span(Link(url, go), st)
+        span(ChatLink(url, go), st)
     }
 
     private fun codeBlock(body: String) {
@@ -811,7 +811,7 @@ private class Block(private val color: Int) : LineBackgroundSpan {
 }
 
 // Web link in the text colour, underlined
-private class Link(private val url: String, private val go: (String) -> Unit) : ClickableSpan() {
+private class ChatLink(private val url: String, private val go: (String) -> Unit) : ClickableSpan() {
     override fun onClick(widget: View) = go(url)
 
     override fun updateDrawState(ds: TextPaint) { ds.isUnderlineText = true }
