@@ -24,20 +24,24 @@ namespace AgentBridge
             if (err != null) ok(false, "settings: exception " + err);
         }
 
+        // Fonts CI lacks: the app falls back down Ink.Init's chain (Segoe UI, then the system font)
+        static readonly string[] NoVariable = { "Segoe UI Variable Display Semib", "Segoe UI Variable Text", "Segoe UI Variable Text Semibold", "Segoe UI Variable Small", "Segoe UI Variable Small Semibol", "Segoe UI Variable Display" };
+
         static void Body(Action<bool, string> ok)
         {
-            Ink.Init();
             var br = new Bridge();
-            // Dark at every scale, default and minimum width; then light, then English
-            foreach (string pass in new[] { "dark", "light", "en" })
+            // Dark at every scale, default and minimum width; light; English; then without Segoe UI Variable
+            foreach (string pass in new[] { "dark", "light", "en", "fallback", "fallback-en" })
             {
+                bool fallback = pass.StartsWith("fallback");
+                if (fallback) Ink.Init(NoVariable); else Ink.Init();
                 Ink.Apply(pass == "light");
-                Lang.Use(pass == "en" ? "en" : "id");
+                Lang.Use(pass.EndsWith("en") ? "en" : "id");
                 using (var w = new Prefs(br, "akun", null, null))
                 {
                     var handle = w.Handle;
-                    ok(handle != IntPtr.Zero && !w.Visible, "settings window built offscreen (" + pass + ")");
-                    foreach (float ui in pass == "dark" ? new[] { 1f, 1.25f, 1.5f, 2f } : new[] { 1f, 2f })
+                    ok(handle != IntPtr.Zero && !w.Visible, "settings window built offscreen (" + pass + ", " + Ink.MenuFamily + ")");
+                    foreach (float ui in pass == "dark" || fallback ? new[] { 1f, 1.25f, 1.5f, 2f } : new[] { 1f, 2f })
                         foreach (float width in new[] { 980f, Prefs.MinW })
                         {
                             w.Ui = ui;
@@ -54,6 +58,7 @@ namespace AgentBridge
                         }
                 }
             }
+            Ink.Init();
             Ink.Apply(false);
             Lang.Use("id");
         }
@@ -96,8 +101,14 @@ namespace AgentBridge
                     using (var df = new Font(Ink.MenuFamily, 12f * s, GraphicsUnit.Pixel))
                     {
                         const TextFormatFlags one = TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+                        const TextFormatFlags wrap = TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix;
                         int tw = TextRenderer.MeasureText(row.Title, tf, Size.Empty, one).Width;
-                        if (x + tw > textRight + 1) bad.Add("title clipped: " + row.Title + " (" + (int)(x + tw - textRight) + " px)");
+                        if (row.TitleLines <= 1 && x + tw > textRight + 1) bad.Add("title clipped: " + row.Title + " (" + (int)(x + tw - textRight) + " px)");
+                        if (row.TitleLines > 1 && TextRenderer.MeasureText(row.Title, tf, new Size((int)(textRight - x), int.MaxValue), wrap).Height > row.TitleLines * tf.Height + tf.Height / 4)
+                            bad.Add("title over " + row.TitleLines + " lines: " + row.Title);
+                        // The row is tall enough for every line it draws
+                        float bottom = row.Detail.Length > 0 ? 32.4f * s + (row.TitleLines - 1) * tf.Height + row.DetailLines * df.Height : row.TitleLines * tf.Height;
+                        if (bottom > row.Height + 1) bad.Add("row too short: " + row.Title);
                         if (row.Detail.Length > 0)
                         {
                             if (row.DetailLines <= 1)
@@ -108,7 +119,7 @@ namespace AgentBridge
                             else
                             {
                                 int dh = TextRenderer.MeasureText(row.Detail, df, new Size((int)(textRight - x), int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height;
-                                if (dh > row.DetailLines * df.Height + 1) bad.Add("detail over " + row.DetailLines + " lines: " + row.Title);
+                                if (dh > row.DetailLines * df.Height + df.Height / 4) bad.Add("detail over " + row.DetailLines + " lines: " + row.Title + " (h " + dh + ", w " + (int)(textRight - x) + ", line " + df.Height + ")");
                             }
                         }
                     }

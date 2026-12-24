@@ -30,6 +30,8 @@ namespace AgentBridge
         readonly SideList side;
         readonly SmoothPanel content = new SmoothPanel { AutoScroll = true };
         readonly List<Control> column = new List<Control>();
+        readonly List<float> gaps = new List<float>();
+        readonly Dictionary<Control, int> natural = new Dictionary<Control, int>();
         readonly System.Windows.Forms.Timer pulse = new System.Windows.Forms.Timer { Interval = 1000 };
         readonly Dictionary<string, string> agentNote = new Dictionary<string, string>();
         KitVeil veil;
@@ -123,6 +125,8 @@ namespace AgentBridge
             foreach (Control c in content.Controls) if (!(c is KitVeil)) old.Add(c);
             foreach (var c in old) c.Dispose();
             column.Clear();
+            gaps.Clear();
+            natural.Clear();
             content.AutoScrollPosition = Point.Empty;
             y = 22 * Ui;
             int at = Array.IndexOf(Pages, id);
@@ -136,36 +140,87 @@ namespace AgentBridge
             Arrange();
         }
 
-        // Centred column; captions sit under the row text
+        // Centred column; captions sit under the row text. Rows fit their text first, then stack.
         void Arrange()
         {
             float s = Ui;
             int cw = content.ClientSize.Width;
             int colW = (int)Math.Max(240 * s, Math.Min(cw - 2 * Inset * s, ColumnMax * s));
             int x0 = Math.Max((int)(Inset * s), (cw - colW) / 2);
-            foreach (var c in column)
+            float top = 22 * s;
+            for (int i = 0; i < column.Count; i++)
             {
+                var c = column[i];
                 int indent = c.Tag is int ? (int)c.Tag : 0;
                 c.SetBounds(x0 + indent, c.Top, colW - indent, c.Height);
                 var g = c as KitGroup;
                 if (g != null) Stack(g);
+                c.Top = (int)top + content.AutoScrollPosition.Y;
+                top += c.Height + gaps[i];
+            }
+            // The scroll bar came or went: fit again to the new width
+            if (content.ClientSize.Width != cw && !arranging)
+            {
+                arranging = true;
+                try { content.PerformLayout(); Arrange(); }
+                finally { arranging = false; }
             }
         }
+        bool arranging;
 
         void Stack(KitGroup g)
         {
             float s = Ui;
             int top = 0;
-            foreach (Control r in g.Controls)
-            {
-                r.SetBounds(0, top, g.Width, r.Height);
-                top += r.Height;
-                var row = r as KitRow;
-                if (row != null && row.Field != null)
-                    row.Field.Location = new Point(row.Width - row.Field.Width - (int)(16 * s), (row.Height - row.Field.Height) / 2);
-            }
+            using (var tf = new Font(Ink.MenuFamily, 13.5f * s, GraphicsUnit.Pixel))
+            using (var df = new Font(Ink.MenuFamily, 12f * s, GraphicsUnit.Pixel))
+                foreach (Control r in g.Controls)
+                {
+                    var row = r as KitRow;
+                    if (row != null) Fit(row, g.Width, tf, df);
+                    r.SetBounds(0, top, g.Width, r.Height);
+                    top += r.Height;
+                    if (row != null && row.Field != null)
+                        row.Field.Location = new Point(row.Width - row.Field.Width - (int)(16 * s), (row.Height - row.Field.Height) / 2);
+                }
             if (g.Height != top) g.Height = top;
             g.Invalidate();
+        }
+
+        // Any font, any scale: wide controls give way first, then title and detail wrap and the row grows
+        void Fit(KitRow row, int width, Font tf, Font df)
+        {
+            float s = Ui;
+            float x = (row.Glyph != '\0' ? 56 : 16) * s, right = width - 16 * s;
+            var f = row.Field;
+            if (f != null)
+            {
+                int nat;
+                if (!natural.TryGetValue(f, out nat)) nat = f.Width;
+                int fw = nat;
+                if (f is KitSlider || f is KitField)
+                    fw = (int)Math.Max(140 * s, Math.Min(nat, right - x - 12 * s - 170 * s));
+                if (f.Width != fw) f.Width = fw;
+                right -= fw + 12 * s;
+            }
+            int room = Math.Max(20, (int)(right - x));
+            const TextFormatFlags wrap = TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix;
+            int titleLines = Lines(row.Title, tf, room, 2, wrap);
+            int detailLines = row.Detail.Length > 0 ? Lines(row.Detail, df, room, 3, wrap) : 0;
+            row.TitleLines = titleLines;
+            row.DetailLines = Math.Max(1, detailLines);
+            float h = detailLines > 0 ? 62 * s + (titleLines - 1) * tf.Height + (detailLines - 1) * df.Height
+                                      : titleLines > 1 ? 52 * s + tf.Height : 52 * s;
+            if (f != null) h = Math.Max(h, f.Height + 16 * s);
+            row.Height = (int)Math.Ceiling(h);
+            row.Invalidate();
+        }
+
+        static int Lines(string text, Font f, int width, int max, TextFormatFlags flags)
+        {
+            if (TextRenderer.MeasureText(text, f, Size.Empty, TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width <= width) return 1;
+            int h = TextRenderer.MeasureText(text, f, new Size(width, int.MaxValue), flags).Height;
+            return Math.Max(1, Math.Min(max, (h + f.Height / 2) / f.Height));
         }
 
         T Add<T>(T c, int indent) where T : Control
@@ -174,20 +229,23 @@ namespace AgentBridge
             c.Top = (int)y + content.AutoScrollPosition.Y;
             content.Controls.Add(c);
             column.Add(c);
+            gaps.Add(0);
             y += c.Height;
             return c;
         }
 
+        void Gap(float px) { gaps[gaps.Count - 1] += px; y += px; }
+
         void Head(string title, string note, char glyph)
         {
             Add(new PageHeader { Title = title, Note = note, Glyph = glyph, Height = (int)(52 * Ui) }, 0);
-            y += 24 * Ui;
+            Gap(24 * Ui);
         }
 
         void Caption(string text)
         {
             Add(new CaptionLine { Text = text, Height = (int)(20 * Ui) }, (int)(16 * Ui));
-            y += 6 * Ui;
+            Gap(6 * Ui);
         }
 
         KitGroup Group(params Control[] rows)
@@ -197,7 +255,7 @@ namespace AgentBridge
             foreach (var r in rows) { if (r == null) continue; g.Controls.Add(r); h += r.Height; }
             g.Height = h;
             Add(g, 0);
-            y += GroupGap * Ui;
+            Gap(GroupGap * Ui);
             return g;
         }
 
@@ -208,12 +266,13 @@ namespace AgentBridge
             if (field != null)
             {
                 if (string.IsNullOrEmpty(field.AccessibleName)) field.AccessibleName = title;
+                natural[field] = field.Width;
                 row.Controls.Add(field);
             }
             return row;
         }
 
-        // Two detail lines: taller row
+        // Long detail: room for two lines from the start (Fit measures the real need)
         KitRow Tall(KitRow row)
         {
             row.DetailLines = 2;

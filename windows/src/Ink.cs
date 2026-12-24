@@ -225,11 +225,14 @@ namespace AgentBridge
         // Integer keys: no string per lookup
         static readonly Dictionary<int, Font> fonts = new Dictionary<int, Font>();
 
-        public static void Init()
+        // missing: families to treat as absent (the harness checks the fallback chain)
+        public static void Init(params string[] missing)
         {
             HashSet<string> have;
             using (var installed = new InstalledFontCollection())
                 have = new HashSet<string>(Array.ConvertAll(installed.Families, fam => fam.Name), StringComparer.OrdinalIgnoreCase);
+            foreach (var m in missing) have.Remove(m);
+            fonts.Clear();
             families[FDisplay] = Pick(have, "Segoe UI Variable Display Semib", "Segoe UI Semibold", "Segoe UI");
             families[FText] = Pick(have, "Segoe UI Variable Text", "Segoe UI");
             families[FSemi] = Pick(have, "Segoe UI Variable Text Semibold", "Segoe UI Semibold", "Segoe UI");
