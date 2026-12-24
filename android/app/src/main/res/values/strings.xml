@@ -225,4 +225,6 @@
     <string name="adv_notch_home_go">Back to the camera</string>
     <string name="adv_notch_hidden">Notch hidden until %1$s</string>
     <string name="adv_notch_show">Show</string>
+    <string name="chat_show_all">Show all</string>
+    <string name="chat_show_less">Show less</string>
 </resources>

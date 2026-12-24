@@ -55,6 +55,7 @@ namespace AgentBridge
             Hub.Expired = M.DropApproval;
             Hub.HoldEnded = M.HoldOver;
             Hub.TakeQueued = M.TakeQueued;
+            Hub.TakeAllQueued = M.TakeAllQueued;
             Hub.Start();
 
             ApplyLan();
@@ -145,13 +146,42 @@ namespace AgentBridge
             team = (team ?? "").Trim();
             if (on && !PhoneRelay.UrlOk(url)) return Lang.T("Alamat relay harus https://");
             if (team.Length > 0 && !PhoneRelay.TeamOk(team)) return Lang.T("Kode tim 8-128 karakter, tanpa spasi");
+            // Another relay or team by hand: the invite's team name no longer applies
+            if (url != C.RelayUrl || team != TeamCode) C.TeamName = "";
             C.RelayOn = on;
             C.RelayUrl = url;
             if (team.Length == 0) Secrets.Delete(Secrets.Team); else Secrets.Save(Secrets.Team, team);
             C.Save();
-            ApplyRelay();
+            if (Link != null) ApplyRelay();
             return null;
         }
+
+        // Team invite code (Invite.cs): relay address + team code in one paste.
+        // null = joined; else the reason. Works before Start too (--join for scripted installs).
+        public string JoinInvite(string text)
+        {
+            string err;
+            var inv = Invite.Parse(text, out err);
+            if (inv == null) return Lang.T(err);
+            C.RelayOn = true;
+            C.RelayUrl = inv.Relay;
+            C.TeamName = inv.Name;
+            // Relay-joined installs stay off the Wi-Fi (no firewall prompt) unless it was turned on by hand
+            if (!C.LanChosen) C.LanOn = false;
+            Secrets.Save(Secrets.Team, inv.Team);
+            C.Save();
+            if (Link != null) ApplyRelay();
+            return null;
+        }
+
+        // The invite for this PC's relay and team code; null until both are set
+        public string InviteCode()
+        {
+            return Invite.Encode(C.RelayUrl, TeamCode, C.TeamName);
+        }
+
+        // Before the first pairing: no relay yet, the wizard offers the invite step first
+        public bool NeedsInvite { get { return !RelayUsable && (Link == null || !Link.IsPaired); } }
 
         public string RelayStatus
         {
@@ -313,6 +343,7 @@ namespace AgentBridge
         public void SetLan(bool on)
         {
             C.LanOn = on;
+            C.LanChosen = true;
             C.Save();
             ApplyLan();
         }

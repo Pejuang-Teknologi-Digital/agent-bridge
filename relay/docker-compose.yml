@@ -4,11 +4,18 @@ services:
     image: agent-bridge-relay:latest
     container_name: agent-bridge-relay
     restart: unless-stopped
+    # Values come from relay/.env (never commit it), see README.md
     environment:
       - PORT=8787
-      # Behind cloudflared: client IP comes from CF-Connecting-IP
-      - TRUST_CF=1
-    # Only this host (cloudflared on the host) can reach it
+      # Team codes: name:code[,name2:code2]. Empty = any laptop may link (open relay).
+      - RELAY_TEAMS=${RELAY_TEAMS:-}
+      # Optional: laptop ids (or 8-char prefixes) allowed without a team code
+      - RELAY_IDS=${RELAY_IDS:-}
+      # Optional: key for GET /stats (header X-Relay-Admin); empty = /stats hidden
+      - RELAY_ADMIN=${RELAY_ADMIN:-}
+      # Client IP from CF-Connecting-IP: keep 1 only behind cloudflared or a proxy that sets it
+      - TRUST_CF=${TRUST_CF:-1}
+    # Only this host (reverse proxy or cloudflared on the host) can reach it
     ports:
       - "127.0.0.1:8787:8787"
     # If cloudflared runs in Docker instead, join its network and use http://agent-bridge-relay:8787

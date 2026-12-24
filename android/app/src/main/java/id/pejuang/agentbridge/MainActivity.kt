@@ -230,7 +230,7 @@ class MainActivity : Page() {
             val g = group()
             for (r in pc.runs) {
                 val title = r.project.ifEmpty { r.agent }
-                val detail = listOf(if (r.project.isEmpty()) "" else r.agent, shortModel(r.model), r.ctx?.let { "${it.pct}%" }.orEmpty(), r.activity).filter { it.isNotEmpty() }.joinToString(" · ") +
+                val detail = listOf(if (r.project.isEmpty()) "" else r.agent, shortModel(r.model), r.ctx?.let { "ctx ${it.pct}%" }.orEmpty(), r.activity).filter { it.isNotEmpty() }.joinToString(" · ") +
                     if (r.waiting.isNotEmpty()) " · " + resources.getQuantityString(R.plurals.queue_n, r.waiting.size, r.waiting.size) else ""
                 row(g, title, detail, chip(SessionPage.state(this, r.state), SessionPage.tone(r.state)), Icon.Code, key = "run.${r.handle}.${r.project}") {
                     SessionPage.open(this, r.handle, r.project)

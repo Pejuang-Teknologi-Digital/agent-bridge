@@ -28,7 +28,7 @@ type Settings struct {
 	Wait int `json:"wait"`
 	// Hold AskUserQuestion/ExitPlanMode at PreToolUse (Tepi agent.ask.pre)
 	HoldAsks bool `json:"holdAsks"`
-	// Reply to a finished Claude Code turn from the phone (Tepi agent.reply), off by default
+	// Reply to a finished Claude Code turn from the phone (Tepi agent.reply), on by default (a missing key = on)
 	ReplyOn   bool `json:"replyOn"`
 	ReplyWait int  `json:"replyWait"`
 	// Commands queued from the phone go to Claude Code at its next Stop
@@ -39,8 +39,12 @@ type Settings struct {
 	ChatOn   bool   `json:"chatOn"`
 	RelayOn  bool   `json:"relayOn"`
 	RelayURL string `json:"relayUrl"`
-	// Also listen on the local Wi-Fi (LAN). Off by default when a team relay is built in.
+	// Also listen on the local Wi-Fi (LAN). Off after joining a team relay, unless LanChosen.
 	LanOn bool `json:"lanOn"`
+	// The Wi-Fi switch was set by hand: joining a team relay leaves it as it is
+	LanChosen bool `json:"lanChosen,omitempty"`
+	// Team name from the invite code, display only
+	TeamName string `json:"teamName,omitempty"`
 	// First-run defaults (autostart) were applied
 	SetupDone bool `json:"setupDone"`
 	// WSL distros with hooks installed
@@ -67,7 +71,7 @@ func TestMode() bool { return os.Getenv("AGENT_BRIDGE_HOME") != "" }
 func file() string { return filepath.Join(Dir(), "config.json") }
 
 func defaults() Settings {
-	s := Settings{Wait: 110, HoldAsks: true, ReplyWait: 600, QueueOn: true, Discover: true, ChatOn: true, LanOn: true}
+	s := Settings{Wait: 110, HoldAsks: true, ReplyOn: true, ReplyWait: 600, QueueOn: true, Discover: true, ChatOn: true, LanOn: true}
 	// Team build: relay on and prefilled, relay only
 	if Baked() {
 		s.RelayOn, s.RelayURL, s.LanOn = true, BakedRelayURL, false

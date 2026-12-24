@@ -14,6 +14,7 @@ import (
 	"agentbridge/internal/agents"
 	"agentbridge/internal/config"
 	"agentbridge/internal/core"
+	"agentbridge/internal/invite"
 	"agentbridge/internal/ojson"
 	"agentbridge/internal/phone"
 	"agentbridge/internal/setup"
@@ -159,8 +160,15 @@ func (a *App) startLAN() {
 	}
 }
 
-// SetLAN: also reach the phone over the same Wi-Fi (besides the relay).
+// SetLAN: also reach the phone over the same Wi-Fi (besides the relay). From the user's switch.
 func (a *App) SetLAN(on bool) {
+	a.mu.Lock()
+	a.S.LanChosen = true
+	a.mu.Unlock()
+	a.setLAN(on)
+}
+
+func (a *App) setLAN(on bool) {
 	a.mu.Lock()
 	a.S.LanOn = on
 	s := a.S
@@ -271,10 +279,14 @@ func (a *App) SetRelay(on bool, url string, team *string) error {
 	if on && !phone.RelayURLOK(url) {
 		return errors.New("alamat relay harus https://")
 	}
+	a.mu.Lock()
+	// Another relay or team by hand: the invite's team name no longer applies
+	otherTeam := url != a.S.RelayURL || (team != nil && strings.TrimSpace(*team) != teamCode())
+	a.mu.Unlock()
 	if team != nil {
 		t := strings.TrimSpace(*team)
-		if t != "" && (len(t) < 8 || len(t) > 128) {
-			return errors.New("kode tim harus 8 sampai 128 karakter")
+		if t != "" && !invite.TeamOK(t) {
+			return errors.New("kode tim harus 8 sampai 128 karakter, tanpa spasi")
 		}
 		if t == "" {
 			config.DeleteSecret(config.SecretTeam)
@@ -284,6 +296,9 @@ func (a *App) SetRelay(on bool, url string, team *string) error {
 	}
 	a.mu.Lock()
 	a.S.RelayOn, a.S.RelayURL = on, url
+	if otherTeam {
+		a.S.TeamName = ""
+	}
 	s := a.S
 	a.mu.Unlock()
 	config.Save(s)
@@ -291,6 +306,57 @@ func (a *App) SetRelay(on bool, url string, team *string) error {
 	a.startRelay()
 	a.changed()
 	return nil
+}
+
+// JoinInvite applies a team invite code (internal/invite): relay address and team code in one paste,
+// relay on. A relay-joined install stays off the Wi-Fi (no firewall prompt) unless that was chosen by hand.
+func (a *App) JoinInvite(text string) error {
+	if err := Join(text); err != nil {
+		return err
+	}
+	a.mu.Lock()
+	a.S = mergeJoined(a.S, config.Load())
+	s := a.S
+	a.mu.Unlock()
+	if !s.LanOn && a.Link.LAN() {
+		a.Link.StopLAN()
+		a.PhonePort, a.PhoneErr = 0, ""
+	}
+	a.stopRelay()
+	a.startRelay()
+	a.changed()
+	return nil
+}
+
+// mergeJoined: the relay fields Join just saved, over the running settings
+func mergeJoined(cur, saved config.Settings) config.Settings {
+	cur.RelayOn, cur.RelayURL, cur.TeamName, cur.LanOn = saved.RelayOn, saved.RelayURL, saved.TeamName, saved.LanOn
+	return cur
+}
+
+// Join writes an invite into the settings on disk, without a running app (agent-bridge join <code>).
+func Join(text string) error {
+	d, err := invite.Parse(text)
+	if err != nil {
+		return err
+	}
+	if err := config.SaveSecret(config.SecretTeam, []byte(d.Team)); err != nil {
+		return err
+	}
+	s := config.Load()
+	s.RelayOn, s.RelayURL, s.TeamName = true, d.Relay, d.Name
+	if !s.LanChosen {
+		s.LanOn = false
+	}
+	return config.Save(s)
+}
+
+// InviteCode: the invite for this computer's relay and team code; "" until both are set.
+func (a *App) InviteCode() string {
+	a.mu.Lock()
+	url, name := a.S.RelayURL, a.S.TeamName
+	a.mu.Unlock()
+	return invite.Encode(url, teamCode(), name)
 }
 
 func (a *App) SetReply(on bool, wait int) {
@@ -357,9 +423,10 @@ type Status struct {
 	RelayUp  bool   `json:"relayUp"`
 	RelayErr string `json:"relayErr"`
 	HasTeam  bool   `json:"hasTeam"`
-	// Team build: relay and code built in
-	Baked bool `json:"baked"`
-	LanOn bool `json:"lanOn"`
+	// Relay address and team code both set: an invite code can be made
+	CanInvite bool   `json:"canInvite"`
+	TeamName  string `json:"teamName"`
+	LanOn     bool   `json:"lanOn"`
 	// macOS: run from the disk image or Downloads (moved/translocated): hooks would break
 	NotInstalled bool        `json:"notInstalled"`
 	Pending      int         `json:"pending"`
@@ -384,7 +451,7 @@ const TepiNote = "Tepi juga memasang hook di Claude Code ini: izin bisa muncul d
 
 func (a *App) Status() Status {
 	a.mu.Lock()
-	st := Status{RelayOn: a.S.RelayOn, RelayURL: a.S.RelayURL, ReplyOn: a.S.ReplyOn, QueueOn: a.S.QueueOn, Discover: a.S.Discover, ChatOn: a.S.ChatOn, ReplyWait: a.S.ReplyWait, HookPort: a.HookPort, PhonePort: a.PhonePort, WSL: append([]string(nil), a.S.WSL...)}
+	st := Status{RelayOn: a.S.RelayOn, RelayURL: a.S.RelayURL, TeamName: a.S.TeamName, ReplyOn: a.S.ReplyOn, QueueOn: a.S.QueueOn, Discover: a.S.Discover, ChatOn: a.S.ChatOn, ReplyWait: a.S.ReplyWait, HookPort: a.HookPort, PhonePort: a.PhonePort, WSL: append([]string(nil), a.S.WSL...)}
 	r := a.relay
 	a.mu.Unlock()
 	st.Paired, st.Device, st.Online = a.Link.IsPaired(), a.Link.Device(), a.Link.Online()
@@ -392,7 +459,7 @@ func (a *App) Status() Status {
 		st.RelayUp, st.RelayErr = r.Connected(), r.LastError()
 	}
 	st.HasTeam = teamCode() != ""
-	st.Baked = config.Baked()
+	st.CanInvite = a.InviteCode() != ""
 	st.LanOn = a.Link.LAN()
 	st.NotInstalled = notInstalled()
 	st.Pending, st.Sessions = a.Mgr.Counts()
@@ -498,7 +565,7 @@ func (a *App) WSLRemove(distro string) error {
 func (a *App) Pair() (code, link string) {
 	// Neither relay nor Wi-Fi: the phone would have no way in, open the Wi-Fi listener
 	if !a.Link.LAN() && a.Link.RelayBase() == "" {
-		a.SetLAN(true)
+		a.setLAN(true)
 	}
 	code = a.Link.NewCode()
 	// Relay only: the QR carries just c= and r=

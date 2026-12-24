@@ -34,6 +34,8 @@ type Hub struct {
 	OnHoldEnded func(*StopHold)
 	// TakeQueued pops the session's next phone command, "" when none
 	TakeQueued func(session string) string
+	// TakeAllQueued takes every phone command of a session (Claude PostToolUse), "" when none
+	TakeAllQueued func(session string) string
 
 	ln      net.Listener
 	srv     *http.Server
@@ -129,7 +131,16 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// Opt-in: Stop waits for a phone reply
+	// Mid-turn: a Claude tool step takes every queued command at once (additionalContext), no holding
+	if agent == "claude" && ev.Name == "PostToolUse" && h.TakeAllQueued != nil {
+		if text := h.TakeAllQueued(ev.SessionID); text != "" {
+			ev.Delivered = text
+			reply(w, 200, MidTurnOutput(text))
+			h.raise(ev)
+			return
+		}
+	}
+	// Stop waits for a phone reply (replyOn)
 	if agent == "claude" && ev.Name == "Stop" && h.ReplyOn.Load() {
 		h.holdStop(w, ev, gone)
 		return

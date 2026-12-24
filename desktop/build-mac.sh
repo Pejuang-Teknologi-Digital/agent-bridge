@@ -2,21 +2,21 @@
 # Build Agent Bridge for macOS on a team Mac (same steps as CI).
 #
 #   cd desktop
-#   AB_RELAY_URL=https://relay.example.com AB_TEAM_CODE=xxxx ./build-mac.sh
+#   ./build-mac.sh
 #
-# Without the two variables the script asks for them (leave empty to build
-# without team defaults; the relay can then be set in Settings).
+# The build carries no relay or team code: paste the team invite code in the
+# app once. (A private team build can still set AB_RELAY_URL and AB_TEAM_CODE;
+# such a binary must never be shared outside the team.)
 # Needs: Go (go.mod version) and Xcode Command Line Tools (xcode-select --install).
 # Output: dist/AgentBridge.app, dist/agent-bridge-macos-universal.zip and .dmg
-# The binary carries the team code: do not share it outside the team.
 set -euo pipefail
 cd "$(dirname "$0")"
 
 command -v go >/dev/null || { echo "Go belum terpasang: https://go.dev/dl/"; exit 1; }
 xcode-select -p >/dev/null 2>&1 || { echo "Pasang dulu: xcode-select --install"; exit 1; }
 
-if [ -z "${AB_RELAY_URL+x}" ]; then read -r -p "Alamat relay (https://..., kosongkan kalau tidak ada): " AB_RELAY_URL; fi
-if [ -z "${AB_TEAM_CODE+x}" ]; then read -r -s -p "Kode tim (tidak tampil saat diketik): " AB_TEAM_CODE; echo; fi
+AB_RELAY_URL="${AB_RELAY_URL:-}"
+AB_TEAM_CODE="${AB_TEAM_CODE:-}"
 
 VERSION="${VERSION:-$(git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//' || true)}"
 # A tag sets the version; otherwise keep the one in the source

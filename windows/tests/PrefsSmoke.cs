@@ -55,6 +55,11 @@ namespace AgentBridge
                                 w.Open(page, false);
                                 foreach (var b in Check(w, ui)) problems.Add(page + ": " + b);
                             }
+                            // Site link under the version line: inside the sidebar foot, text not cut
+                            var site = w.SiteLink;
+                            int need = TextRenderer.MeasureText("pejuangteknologi.id", Ink.Text(11 * ui), Size.Empty, TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width;
+                            if (site.Top < w.Side.Height - 58 * ui + 26 * ui || site.Bottom > w.Side.Height - 4 * ui || site.Width < need || site.Right > w.Side.Width - 16 * ui)
+                                problems.Add("sidebar: site link " + site + " in " + w.Side.Size);
                             ok(problems.Count == 0, "settings " + pass + " @" + (int)(ui * 100) + "% " + width + " wide, 3 pages" +
                                 (problems.Count == 0 ? "" : " [form " + w.ClientSize + ", content " + w.Content.Bounds + " client " + w.Content.ClientSize + ", vscroll " + (w.Content is ScrollableControl && ((ScrollableControl)w.Content).VerticalScroll.Visible) + ", screen " + Screen.PrimaryScreen.Bounds.Size + "]:\n         " + string.Join("\n         ", problems.ToArray())));
                         }
@@ -63,6 +68,61 @@ namespace AgentBridge
             Ink.Init();
             Ink.Apply(false);
             Lang.Use("id");
+            InvitePage(ok);
+        }
+
+        // HP dan akun with a joined relay and the invite code shown (its own temp home, then back)
+        static void InvitePage(Action<bool, string> ok)
+        {
+            string home = Environment.GetEnvironmentVariable("AGENT_BRIDGE_HOME");
+            Environment.SetEnvironmentVariable("AGENT_BRIDGE_HOME", System.IO.Path.Combine(home, "..", "prefs-invite-home"));
+            try
+            {
+                var br = new Bridge();
+                ok(br.JoinInvite(Invite.Encode("https://relay.example.com", "tim-pejuang-01", "Tim Inti")) == null, "settings: invite joined for the layout check");
+                foreach (string lang in new[] { "id", "en" })
+                {
+                    Lang.Use(lang);
+                    using (var w = new Prefs(br, "akun", null, null))
+                    {
+                        var handle = w.Handle;
+                        foreach (float ui in new[] { 1f, 1.5f, 2f })
+                            foreach (float width in new[] { 980f, Prefs.MinW })
+                            {
+                                w.Ui = ui;
+                                w.MinimumSize = Size.Empty;
+                                w.ClientSize = new Size((int)(width * ui) - 16, (int)(700 * ui) - 39);
+                                if (w.Content.Right < (int)(width * ui) - 40) { Console.WriteLine("  info skip invite @" + (int)(ui * 100) + "% " + width + " wide: screen too small"); continue; }
+                                var problems = new List<string>();
+                                w.Open("akun", false);
+                                bool button = Has(w, Lang.T("Undang anggota tim"));
+                                foreach (var b in Check(w, ui)) problems.Add("button: " + b);
+                                w.ShowInvite();
+                                bool shown = Has(w, Lang.T("Kode undangan")) && Has(w, Lang.T("Salin lalu kirim ke anggota tim"));
+                                foreach (var b in Check(w, ui)) problems.Add("code: " + b);
+                                ok(button && shown && problems.Count == 0, "settings invite rows " + lang + " @" + (int)(ui * 100) + "% " + width + " wide" +
+                                    (button && shown ? "" : " (rows missing)") + (problems.Count == 0 ? "" : ":\n         " + string.Join("\n         ", problems.ToArray())));
+                            }
+                    }
+                }
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("AGENT_BRIDGE_HOME", home);
+                Lang.Use("id");
+            }
+        }
+
+        static bool Has(Prefs w, string title)
+        {
+            foreach (var c in w.Column)
+                if (c is KitGroup)
+                    foreach (Control r in c.Controls)
+                    {
+                        var row = r as KitRow;
+                        if (row != null && row.Title == title) return true;
+                    }
+            return false;
         }
 
         static List<string> Check(Prefs w, float s)

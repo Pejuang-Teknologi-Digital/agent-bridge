@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -169,6 +170,19 @@ func (u *UI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, map[string]any{"ok": true})
+	case "/api/join":
+		if err := a.JoinInvite(str("code")); err != nil {
+			fail(err)
+			return
+		}
+		writeJSON(w, map[string]any{"ok": true})
+	case "/api/invite":
+		code := a.InviteCode()
+		if code == "" {
+			fail(errors.New("isi alamat relay dan kode tim dulu"))
+			return
+		}
+		writeJSON(w, map[string]any{"ok": true, "code": code})
 	case "/api/reply":
 		wait, _ := in["wait"].(float64)
 		a.SetReply(boolean("on"), int(wait))

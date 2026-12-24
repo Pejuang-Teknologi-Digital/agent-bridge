@@ -66,6 +66,15 @@ class Advanced : Page() {
             }, 20f)
         }
         note(getString(R.string.about, BuildConfig.VERSION_NAME))
+        // Maker's site, under the version line
+        note("pejuangteknologi.id")
+        (col.getChildAt(col.childCount - 1) as? android.widget.TextView)?.apply {
+            setPadding(paddingLeft, dpi(2f), paddingRight, paddingBottom)
+            paintFlags = paintFlags or android.graphics.Paint.UNDERLINE_TEXT_FLAG
+            setOnClickListener {
+                try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://pejuangteknologi.id/"))) } catch (_: Exception) { }
+            }
+        }
     }
 
     private fun overlay() {

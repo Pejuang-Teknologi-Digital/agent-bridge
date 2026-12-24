@@ -18,6 +18,8 @@ namespace AgentBridge
         public Action<StopHold> HoldEnded;
         // Pops the session's next phone command, null when none
         public Func<string, string> TakeQueued;
+        // Takes all of the session's phone commands (Claude PostToolUse), null when none
+        public Func<string, string> TakeAllQueued;
 
         readonly int port;
         readonly string token;
@@ -164,6 +166,18 @@ namespace AgentBridge
                         {
                             ev.Delivered = text;
                             Reply(stream, 200, AgentReply.Output(text));
+                            Raise(ev);
+                            return;
+                        }
+                    }
+                    // Mid-turn: a Claude tool step takes every queued command at once (additionalContext), no holding
+                    if (agent == "claude" && ev.Name == "PostToolUse" && TakeAllQueued != null)
+                    {
+                        string text = TakeAllQueued(ev.SessionId);
+                        if (!string.IsNullOrEmpty(text))
+                        {
+                            ev.Delivered = text;
+                            Reply(stream, 200, AgentReply.MidTurn(text));
                             Raise(ev);
                             return;
                         }

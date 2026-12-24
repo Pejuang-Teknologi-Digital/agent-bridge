@@ -69,7 +69,6 @@ namespace AgentBridge
             { "Pasangkan HP lain", "Pair another phone" }, { "HP lama berhenti menerima izin dan kabar", "The old phone stops getting requests and news" },
             { "Pasangkan", "Pair" }, { "Koneksi", "Connection" }, { "8-128 karakter", "8-128 characters" }, { "Status relay", "Relay status" },
             { "Simpan", "Save" }, { "Sambung dari mana saja (relay)", "Connect from anywhere (relay)" },
-            { "Relay & kode tim bawaan build ini", "Relay and team code built into this copy" },
             { "HP tersambung lewat internet, tidak cuma Wi-Fi", "The phone connects over the internet, not just Wi-Fi" },
             { "Juga lewat Wi-Fi yang sama", "Also over the same Wi-Fi" }, { "Lebih cepat saat HP dan PC satu jaringan", "Faster when phone and PC share a network" },
             { "Agen di PC ini", "Agents on this PC" }, { "belum terhubung", "not connected" }, { "tidak terpasang di PC ini", "not installed on this PC" },
@@ -110,12 +109,30 @@ namespace AgentBridge
             // Protocol 6: status line, idle eyes, island position
             { "Pindahkan AgentBridge.exe ke folder tanpa $ atau `", "Move AgentBridge.exe to a folder without $ or `" },
             { "Tepi juga memasang hook di Claude Code ini: izin bisa muncul dua kali. Pakai salah satu saja.", "Tepi also hooks this Claude Code: requests may show twice. Use only one of them." },
-            { "konteks {0}%", "context {0}%" }, { "5 jam", "5 h" }, { "7 hari", "7 days" }, { "reset ", "resets " },
+            { "konteks {0}%", "context {0}%" }, { "7h", "7d" }, { "5 jam", "5 h" }, { "7 hari", "7 days" }, { "reset ", "resets " },
             { "Kuota paket Claude", "Claude plan usage" }, { "Sesi berjalan", "Live sessions" },
             { "Mata saat diam", "Eyes when idle" }, { "Berkedip dan melirik; jam kalau dimatikan", "They blink and glance; the clock when off" },
             { "Mata mengikuti kursor", "Eyes follow the pointer" }, { "Posisi island", "Island position" },
             { "Seret island ke kiri atau kanan, juga ke layar lain", "Drag the island left or right, or to another screen" },
             { "Kembalikan ke tengah", "Back to the middle" },
+            // Team invite code
+            { "Gabung tim", "Join a team" }, { "Gabung", "Join" }, { "Tempel kode undangan dari admin tim", "Paste the invite code from your team admin" },
+            { "Tempel kode undangan tim", "Paste the team invite code" }, { "Lewati (Wi-Fi saja)", "Skip (Wi-Fi only)" },
+            { "Kode undangan tim", "Team invite code" }, { "Dari admin tim, diawali ab1-", "From your team admin, starts with ab1-" },
+            { "Relay dan kode tim terisi sendiri", "Fills in the relay address and team code" }, { "Tergabung ke tim {0} · ", "Joined team {0} · " },
+            { "Tergabung · ", "Joined · " }, { "Undang anggota tim", "Invite team members" }, { "Satu kode berisi alamat relay dan kode tim", "One code with the relay address and team code" },
+            { "Buat kode undangan", "Create invite code" }, { "Salin lalu kirim ke anggota tim", "Copy it and send it to team members" },
+            { "Siapa pun yang punya kode ini bisa memakai relay tim. Bagikan hanya ke anggota tim.", "Anyone with this code can use the team relay. Share it only with team members." },
+            { "Salin", "Copy" }, { "Tersalin", "Copied" }, { "Kode undangan", "Invite code" },
+            { "Tempel kode undangan tim dulu.", "Paste the team invite code first." },
+            { "Ini bukan kode undangan Agent Bridge (harus diawali ab1-).", "This is not an Agent Bridge invite code (it starts with ab1-)." },
+            { "Kode undangan terlalu panjang.", "The invite code is too long." },
+            { "Kode undangan rusak atau terpotong. Salin ulang seluruh kodenya.", "The invite code is damaged or cut off. Copy the whole code again." },
+            { "Alamat relay di kode undangan tidak valid (harus https://).", "The relay address in the invite code is not valid (must be https://)." },
+            { "Kode tim di kode undangan harus 8-128 karakter tanpa spasi.", "The team code in the invite code must be 8-128 characters, no spaces." },
+            // Stop held for the phone
+            { "Menunggu HP · {0}:{1:00}", "Waiting for phone · {0}:{1:00}" },
+            { "Tekan Esc di terminal untuk mengetik sendiri", "Press Esc in the terminal to type yourself" },
         };
     }
 }

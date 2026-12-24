@@ -15,10 +15,8 @@ tests\run.cmd          :: harness konsol, folder sementara, tanpa jendela
 tools\make-icon.cmd    :: buat ulang src\AgentBridge.ico dari src\Brand.cs
 ```
 
-Build tim: isi env `AB_RELAY_URL` dan `AB_TEAM_CODE` sebelum `build.cmd`. Keduanya ditulis ke
-`src\BuildDefaults.cs` (di-.gitignore, tidak pernah dicetak) dan tertanam di exe: relay langsung
-nyala, LAN mati, kode tim disimpan DPAPI saat pertama jalan. Exe berisi kode tim, jadi repo dan
-rilisnya harus privat.
+Build biasa tidak berisi relay atau kode tim; tim menempel kode undangan sekali (lihat `../README.md`,
+*Gabung tim*). Skrip: `AgentBridge.exe --join ab1-…` saat aplikasi tidak berjalan.
 
 ## Data dan penanda
 

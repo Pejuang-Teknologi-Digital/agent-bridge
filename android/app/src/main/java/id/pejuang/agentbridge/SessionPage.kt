@@ -2,14 +2,31 @@ package id.pejuang.agentbridge
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.Editable
 import android.text.InputType
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.TextPaint
 import android.text.TextUtils
 import android.text.TextWatcher
+import android.text.method.LinkMovementMethod
+import android.text.style.BackgroundColorSpan
+import android.text.style.ClickableSpan
+import android.text.style.ForegroundColorSpan
+import android.text.style.LeadingMarginSpan
+import android.text.style.LineBackgroundSpan
+import android.text.style.QuoteSpan
+import android.text.style.RelativeSizeSpan
+import android.text.style.StyleSpan
+import android.text.style.TypefaceSpan
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -42,6 +59,8 @@ class SessionPage : Page() {
     private var polls = 0
     // Follows new lines while at the bottom
     private var stick = true
+    // Long bubbles opened in full (by seq), kept across rebuilds
+    private val opened = HashSet<Long>()
 
     private val clock = Handler(Looper.getMainLooper())
     private val second = object : Runnable {
@@ -191,7 +210,8 @@ class SessionPage : Page() {
                 chipBox = chips
                 head.addView(chips, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dpi(8f) })
                 addView(head)
-                val main = text("", 14f, ink).apply { setLineSpacing(0f, 1.1f) }
+                // Always one line: long commands end in …
+                val main = text("", 14f, ink).apply { setSingleLine(true); ellipsize = TextUtils.TruncateAt.END }
                 val hint = small("").apply { setPadding(0, dpi(2f), 0, 0) }
                 stripMain = main
                 stripHint = hint
@@ -282,8 +302,8 @@ class SessionPage : Page() {
         var hint: String? = null
         val main = when {
             r.wait == "held" && r.waitUntil > now -> getString(R.string.chat_held, left(r.waitUntil - now))
-            r.state == "working" -> getString(R.string.chat_working, r.activity.ifEmpty { getString(R.string.state_working) })
-            r.state == "waiting" -> getString(R.string.chat_terminal, r.activity.ifEmpty { getString(R.string.state_waiting) })
+            r.state == "working" -> getString(R.string.chat_working, doing(r).ifEmpty { getString(R.string.state_working) })
+            r.state == "waiting" -> getString(R.string.chat_terminal, brief(r.activity).ifEmpty { getString(R.string.state_waiting) })
             else -> {
                 // Instant only with the reply hold on the laptop
                 if (r.commands && !pc.replyOn) hint = getString(R.string.chat_idle_hint)
@@ -298,6 +318,18 @@ class SessionPage : Page() {
     private fun left(ms: Long): String {
         val secs = ((ms + 999) / 1000).toInt()
         return "%d:%02d".format(secs / 60, secs % 60)
+    }
+
+    // "Bash · git status": the tool from the newest chip when it matches what the laptop says it does
+    private fun doing(r: AgentRun): String {
+        val what = brief(r.activity)
+        val chip = lines.lastOrNull()?.takeIf { it.role == "tool" }?.text.orEmpty()
+        val tool = chip.substringBefore(" · ", "")
+        val rest = flat(chip.substringAfter(" · ", "")).removeSuffix("…")
+        val act = flat(r.activity)
+        val same = tool.isNotEmpty() && tool.length <= 24 && ' ' !in tool && rest.isNotEmpty() && act.isNotEmpty() &&
+            (act.startsWith(rest.take(16)) || rest.startsWith(act.take(16)))
+        return if (same) "$tool · $what" else what
     }
 
     private fun send() {
@@ -330,14 +362,19 @@ class SessionPage : Page() {
             loaded && lines.isEmpty() && r.queue.isEmpty() -> empty(Icon.Chat, getString(R.string.chat_empty), null)
             more -> note(getString(R.string.chat_more))
         }
+        // Same speaker in a row: one group, close together, the time under its last line
         var last = ""
-        for (l in lines) {
+        for ((i, l) in lines.withIndex()) {
+            val g = side(l.role)
+            val space = gap(last, g)
             when (l.role) {
-                "tool" -> chipLine(l.text, "c.${l.seq}", last == "tool")
-                "user", "phone" -> bubble(l.text, true, false, if (l.role == "phone") getString(R.string.chat_from_phone) else null, "c.${l.seq}", gap(last, "user"))
-                else -> bubble(l.text, false, false, null, "c.${l.seq}", gap(last, "assistant"))
+                "tool" -> chipLine(l.text, "c.${l.seq}", space)
+                "user", "phone" -> bubble(l.text, true, false, null, "c.${l.seq}", space, seq = l.seq)
+                else -> bubble(l.text, false, false, null, "c.${l.seq}", space, seq = l.seq, md = true)
             }
-            last = if (l.role == "phone") "user" else l.role
+            val next = lines.getOrNull(i + 1)
+            if (next == null || side(next.role) != g) footer(l)
+            last = g
         }
         // Sent ones show until the conversation has them
         val said = lines.filter { it.role == "phone" || it.role == "user" }.map { it.text.trim() }.toSet()
@@ -345,16 +382,43 @@ class SessionPage : Page() {
             if (q.sent && q.text.trim() in said) continue
             val caption = if (q.sent) getString(R.string.chat_sent) else getString(R.string.chat_pending)
             bubble(q.text, true, true, caption + " · " + Words.time(if (q.sent && q.sentAt > 0) q.sentAt else q.at, this), "q.${q.id}",
-                gap(last, "user"), if (q.sent) null else ({ pc.cancelQueued(q.id) }))
-            last = "user"
+                if (last == "q") 6f else gap(last, "q"), if (q.sent) null else ({ pc.cancelQueued(q.id) }))
+            last = "q"
         }
     }
 
-    // Wider gap where the speaker changes
-    private fun gap(last: String, now: String) = if (last.isEmpty()) 8f else if (last == now) 4f else 14f
+    // Groups: the agent (text and tools), what was typed at the terminal, what came from the phone
+    private fun side(role: String) = when (role) {
+        "assistant", "tool" -> "a"
+        "phone" -> "p"
+        else -> "u"
+    }
 
-    // Bubble: mine on the right (ink), the agent's on the left (card); pending ones grey
-    private fun bubble(s: String, mine: Boolean, pending: Boolean, caption: String?, key: String, space: Float, cancel: (() -> Unit)? = null) {
+    // Wider gap where the speaker changes
+    private fun gap(last: String, now: String) = if (last.isEmpty()) 8f else if (last == now) 3f else 14f
+
+    // Small time (and "from phone") under the last line of a group
+    private fun footer(l: ChatLine) {
+        val parts = ArrayList<String>()
+        if (l.role == "phone") parts.add(getString(R.string.chat_from_phone))
+        if (l.at > 0) parts.add(Words.time(l.at, this))
+        if (parts.isEmpty()) return
+        val mine = l.role == "user" || l.role == "phone"
+        col.addView(small(parts.joinToString(" · ")).apply { textSize = 11.5f; setPadding(dpi(4f), 0, dpi(4f), 0) },
+            LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dpi(3f); gravity = if (mine) Gravity.END else Gravity.START })
+    }
+
+    private val bubbleMax get() = (minOf(resources.displayMetrics.widthPixels - dpi(40f), dpi(600f)) * 0.85f).toInt()
+
+    private fun openLink(url: String) {
+        // Only web links are made clickable (Md)
+        try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)) } catch (e: Exception) {}
+    }
+
+    // Bubble: mine on the right (ink), the agent's on the left (card, light Markdown); pending ones grey.
+    // Long ones (seq >= 0) fold to FOLD lines with a toggle.
+    private fun bubble(s: String, mine: Boolean, pending: Boolean, caption: String?, key: String, space: Float, cancel: (() -> Unit)? = null,
+                       seq: Long = -1L, md: Boolean = false) {
         val wrap = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = if (mine) Gravity.END else Gravity.START
@@ -362,11 +426,12 @@ class SessionPage : Page() {
         }
         val r = dp(18f)
         val tail = dp(6f)
-        val t = text(s, 15f, if (mine && !pending) paper else if (pending) sub else ink).apply {
-            setTextIsSelectable(true)
+        val most = bubbleMax
+        var full = false
+        val t = text("", 15f, if (mine && !pending) paper else if (pending) sub else ink).apply {
             setLineSpacing(0f, 1.15f)
-            maxWidth = (minOf(resources.displayMetrics.widthPixels, dpi(600f)) * 0.8f).toInt()
-            setPadding(dpi(14f), dpi(9f), dpi(14f), dpi(10f))
+            maxWidth = most
+            setPadding(dpi(14f), dpi(10f), dpi(14f), dpi(10f))
             background = GradientDrawable().apply {
                 setColor(if (pending) fill else if (mine) ink else card)
                 // Corner nearest the speaker is tighter
@@ -375,7 +440,35 @@ class SessionPage : Page() {
                 cornerRadii = if (endTop) floatArrayOf(r, r, tail, tail, r, r, r, r) else floatArrayOf(tail, tail, r, r, r, r, r, r)
             }
         }
-        wrap.addView(t, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        if (md) {
+            val m = Md(t.paint, fill, sub, dp(1f)) { openLink(it) }
+            t.text = m.render(s)
+            full = m.structured
+            t.setTextIsSelectable(true)
+            if (m.links) t.movementMethod = LinkMovementMethod.getInstance()
+        } else {
+            t.text = s
+            t.setTextIsSelectable(true)
+        }
+        wrap.addView(t, LinearLayout.LayoutParams(if (full) most else WRAP_CONTENT, WRAP_CONTENT))
+        // Fold: measured here, before layout, so the page does not jump
+        if (seq >= 0 && (s.length > FOLD_CHARS || s.count { it == '\n' } >= FOLD - 1)) {
+            t.measure(View.MeasureSpec.makeMeasureSpec(most, if (full) View.MeasureSpec.EXACTLY else View.MeasureSpec.AT_MOST),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+            if (t.lineCount > FOLD) {
+                if (seq !in opened) t.maxLines = FOLD
+                val fold = text(getString(if (seq in opened) R.string.chat_show_less else R.string.chat_show_all), 13f, ink, bold = true)
+                fold.setPadding(dpi(6f), dpi(6f), dpi(6f), dpi(6f))
+                fold.background = ripple(null, 10f)
+                fold.setOnClickListener {
+                    val whole = seq !in opened
+                    if (whole) opened.add(seq) else opened.remove(seq)
+                    t.maxLines = if (whole) Int.MAX_VALUE else FOLD
+                    fold.text = getString(if (whole) R.string.chat_show_less else R.string.chat_show_all)
+                }
+                wrap.addView(fold, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dpi(1f) })
+            }
+        }
         if (caption != null) {
             val line = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
             line.addView(small(caption).apply { textSize = 12f })
@@ -392,19 +485,19 @@ class SessionPage : Page() {
     }
 
     // What the agent ran: one small grey line
-    private fun chipLine(s: String, key: String, follows: Boolean) {
+    private fun chipLine(s: String, key: String, space: Float) {
         val t = text(s, 12.5f, sub).apply {
             tag = key
-            maxLines = 1
+            setSingleLine(true)
             ellipsize = TextUtils.TruncateAt.END
-            maxWidth = (minOf(resources.displayMetrics.widthPixels, dpi(600f)) * 0.85f).toInt()
+            maxWidth = bubbleMax
             setPadding(dpi(10f), dpi(4f), dpi(12f), dpi(4f))
             setCompoundDrawablesRelative(IconDrawable(Icon.Code, sub, dpi(13f)).apply { setBounds(0, 0, dpi(13f), dpi(13f)) }, null, null, null)
             compoundDrawablePadding = dpi(6f)
             gravity = Gravity.CENTER_VERTICAL
             background = GradientDrawable().apply { setColor(fill); cornerRadius = dp(10f) }
         }
-        col.addView(t, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dpi(if (follows) 3f else 8f); gravity = Gravity.START })
+        col.addView(t, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dpi(space); gravity = Gravity.START })
     }
 
     companion object {
@@ -426,6 +519,27 @@ class SessionPage : Page() {
         private const val FULL_EVERY = 15
         private const val KEEP = 300
         private const val BOX_ID = 0x5E5501
+        // Long bubbles fold to this many lines; shorter texts are not measured
+        private const val FOLD = 12
+        private const val FOLD_CHARS = 280
+        // Status strip: the summary after the tool name
+        private const val BRIEF = 40
+
+        private val SPACES = Regex("\\s+")
+        // C:\a\b\c.txt, \\host\share\x, /a/b/c, ~/a/b: to the last part (cmd /c, URLs left alone)
+        private val PATH = Regex("""(?<![\w:/.\\])(?:[A-Za-z]:[\\/]|\\\\|~?/)(?:[^\s"'`;|&<>]+[\\/])+[^\s"'`;|&<>]*""")
+
+        fun flat(s: String) = s.replace(SPACES, " ").trim()
+
+        // One short line for the status strip: spaces collapsed, paths to their last part, at most BRIEF chars
+        fun brief(s: String): String {
+            var t = flat(s.replace("\\\"", "\""))
+            t = PATH.replace(t) { m ->
+                val v = m.value.trimEnd('\\', '/')
+                v.substring(maxOf(v.lastIndexOf('\\'), v.lastIndexOf('/')) + 1).ifEmpty { m.value }
+            }
+            return if (t.length > BRIEF) t.take(BRIEF).trimEnd() + "…" else t
+        }
 
         // Chip colour: 1 busy, 2 needs you, 0 quiet
         fun tone(s: String) = when (s) {
@@ -444,4 +558,261 @@ class SessionPage : Page() {
             else -> s
         }
     }
+}
+
+// Light Markdown for the agent's bubbles, as spans on one TextView (selectable, foldable): **bold**,
+// *italic*, `code`, fenced blocks, lists with hanging indent, headings, quotes, tables, http(s) links.
+private class Md(private val paint: TextPaint, private val tint: Int, private val quiet: Int, private val dp: Float, private val go: (String) -> Unit) {
+    // Lists, code, quotes, tables: the bubble takes its full width (margins would wrap early otherwise)
+    var structured = false
+    var links = false
+    private val out = SpannableStringBuilder()
+
+    fun render(src: String): CharSequence {
+        val lines = src.replace("\r\n", "\n").split('\n')
+        var i = 0
+        var blank = false
+        while (i < lines.size) {
+            val line = lines[i].trimEnd()
+            val lead = line.trimStart()
+            if (lead.startsWith("```") || lead.startsWith("~~~")) {
+                val fence = lead.substring(0, 3)
+                val body = ArrayList<String>()
+                i++
+                while (i < lines.size && !lines[i].trimStart().startsWith(fence)) { body.add(lines[i].trimEnd()); i++ }
+                // Past the closing fence (or the end)
+                i++
+                codeBlock(body.joinToString("\n").trim('\n'))
+                blank = false
+                continue
+            }
+            if (lead.startsWith("|") && i + 1 < lines.size && rule(lines[i + 1])) {
+                val rows = ArrayList<List<String>>()
+                rows.add(cells(lead))
+                i += 2
+                while (i < lines.size && lines[i].trimStart().startsWith("|")) { rows.add(cells(lines[i].trimStart())); i++ }
+                table(rows)
+                blank = false
+                continue
+            }
+            if (lead.isEmpty()) {
+                // One empty line between paragraphs, however many there were
+                if (!blank && out.isNotEmpty()) out.append('\n')
+                blank = true
+            } else {
+                para(line)
+                blank = false
+            }
+            i++
+        }
+        while (out.isNotEmpty() && out[out.length - 1] == '\n') out.delete(out.length - 1, out.length)
+        return out
+    }
+
+    // Each block on its own line; a blank line before it has added one more
+    private fun next() { if (out.isNotEmpty()) out.append('\n') }
+
+    private fun span(what: Any, start: Int) { if (out.length > start) out.setSpan(what, start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
+
+    private fun para(line: String) {
+        next()
+        val start = out.length
+        val lead = line.trimStart()
+        val depth = minOf((line.length - lead.length) / 2, 3)
+        val head = HEAD.matchEntire(lead)
+        val bullet = BULLET.matchEntire(lead)
+        val number = NUMBER.matchEntire(lead)
+        when {
+            head != null -> {
+                inline(head.groupValues[2])
+                span(StyleSpan(Typeface.BOLD), start)
+                span(RelativeSizeSpan(when (head.groupValues[1].length) { 1 -> 1.25f; 2 -> 1.15f; else -> 1.05f }), start)
+            }
+            RULE.matches(lead) -> {
+                out.append("———")
+                span(ForegroundColorSpan(quiet), start)
+            }
+            lead.startsWith(">") -> {
+                structured = true
+                inline(lead.substring(1).trimStart())
+                span(QuoteSpan(quiet), start)
+            }
+            bullet != null || number != null -> {
+                structured = true
+                val mark = if (bullet != null) "•  " else number!!.groupValues[1] + ".  "
+                val rest = if (bullet != null) bullet.groupValues[1] else number!!.groupValues[2]
+                val indent = (depth * 16 * dp).toInt()
+                out.append(mark)
+                inline(rest)
+                // Wrapped lines start under the text, not under the mark
+                span(LeadingMarginSpan.Standard(indent, indent + paint.measureText(mark).toInt()), start)
+            }
+            else -> inline(lead)
+        }
+    }
+
+    private fun inline(s: String) {
+        var i = 0
+        while (i < s.length) {
+            val c = s[i]
+            if (c == '\\' && i + 1 < s.length && s[i + 1] in ESCAPED) { out.append(s[i + 1]); i += 2; continue }
+            if (c == '`') {
+                val e = s.indexOf('`', i + 1)
+                if (e > i + 1) {
+                    val st = out.length
+                    out.append(s, i + 1, e)
+                    span(TypefaceSpan("monospace"), st)
+                    span(RelativeSizeSpan(0.9f), st)
+                    span(BackgroundColorSpan(tint), st)
+                    i = e + 1
+                    continue
+                }
+            }
+            if ((c == '*' || c == '_') && s.startsWith("$c$c", i) && i + 2 < s.length && !s[i + 2].isWhitespace()) {
+                val e = s.indexOf("$c$c", i + 2)
+                if (e > i + 2 && !s[e - 1].isWhitespace()) {
+                    val st = out.length
+                    inline(s.substring(i + 2, e))
+                    span(StyleSpan(Typeface.BOLD), st)
+                    i = e + 2
+                    continue
+                }
+            }
+            if ((c == '*' || c == '_') && i + 1 < s.length && !s[i + 1].isWhitespace() && s[i + 1] != c && (c == '*' || i == 0 || !s[i - 1].isLetterOrDigit())) {
+                val e = closer(s, c, i + 1)
+                if (e > 0) {
+                    val st = out.length
+                    inline(s.substring(i + 1, e))
+                    span(StyleSpan(Typeface.ITALIC), st)
+                    i = e + 1
+                    continue
+                }
+            }
+            if (c == '[') {
+                val mid = s.indexOf("](", i + 1)
+                val end = if (mid > i) s.indexOf(')', mid + 2) else -1
+                if (mid > i + 1 && end > mid + 2 && s.indexOf('[', i + 1).let { it < 0 || it > mid }) {
+                    val url = s.substring(mid + 2, end).trim()
+                    val st = out.length
+                    inline(s.substring(i + 1, mid))
+                    if (web(url) && ' ' !in url) link(url, st)
+                    i = end + 1
+                    continue
+                }
+            }
+            if ((s.startsWith("https://", i) || s.startsWith("http://", i)) && (i == 0 || !s[i - 1].isLetterOrDigit())) {
+                var e = i
+                while (e < s.length && !s[e].isWhitespace() && s[e] !in URL_STOP) e++
+                while (e > i && s[e - 1] in URL_TAIL) e--
+                val url = s.substring(i, e)
+                if (url.length > 8) {
+                    val st = out.length
+                    out.append(url)
+                    link(url, st)
+                    i = e
+                    continue
+                }
+            }
+            out.append(c)
+            i++
+        }
+    }
+
+    // Closing * or _ of an italic run: not after a space; _ not inside a word
+    private fun closer(s: String, c: Char, from: Int): Int {
+        var j = s.indexOf(c, from + 1)
+        while (j > 0) {
+            val after = j + 1 < s.length && (s[j + 1] == c || (c == '_' && s[j + 1].isLetterOrDigit()))
+            if (!s[j - 1].isWhitespace() && !after) return j
+            j = s.indexOf(c, j + 1)
+        }
+        return -1
+    }
+
+    private fun web(url: String) = url.startsWith("https://") || url.startsWith("http://")
+
+    private fun link(url: String, st: Int) {
+        if (out.length <= st) return
+        links = true
+        span(Link(url, go), st)
+    }
+
+    private fun codeBlock(body: String) {
+        structured = true
+        next()
+        val st = out.length
+        out.append(body.ifEmpty { " " })
+        span(TypefaceSpan("monospace"), st)
+        span(RelativeSizeSpan(0.88f), st)
+        span(Block(tint), st)
+        span(LeadingMarginSpan.Standard((8 * dp).toInt()), st)
+    }
+
+    private fun table(rows: List<List<String>>) {
+        structured = true
+        val plain = rows.map { r -> r.map { it.replace("**", "").replace("__", "").replace("`", "") } }
+        val cols = plain.maxOf { it.size }
+        val widths = (0 until cols).map { c -> plain.maxOf { it.getOrNull(c)?.length ?: 0 } }
+        if (widths.sum() + 3 * (cols - 1) <= TABLE_MONO) {
+            // Narrow: aligned columns in monospace
+            next()
+            val st = out.length
+            plain.forEachIndexed { k, r ->
+                if (k > 0) out.append('\n')
+                val ls = out.length
+                out.append((0 until cols).joinToString(" │ ") { c -> (r.getOrNull(c) ?: "").padEnd(widths[c]) }.trimEnd())
+                if (k == 0) span(StyleSpan(Typeface.BOLD), ls)
+            }
+            span(TypefaceSpan("monospace"), st)
+            span(RelativeSizeSpan(0.88f), st)
+            return
+        }
+        // Wide: one row per line, cells with · between
+        rows.forEachIndexed { k, r ->
+            next()
+            val ls = out.length
+            r.forEachIndexed { c, cell ->
+                if (c > 0) out.append("  ·  ")
+                inline(cell)
+            }
+            if (k == 0) span(StyleSpan(Typeface.BOLD), ls)
+        }
+    }
+
+    private fun rule(line: String): Boolean {
+        val t = line.trim()
+        return t.contains('-') && t.contains('|') && t.all { it == '|' || it == ':' || it == '-' || it == ' ' }
+    }
+
+    private fun cells(lead: String) = lead.trim().removePrefix("|").removeSuffix("|").split('|').map { it.trim() }
+
+    companion object {
+        private val HEAD = Regex("(#{1,6})\\s+(.*)")
+        private val BULLET = Regex("[-*+]\\s+(.*)")
+        private val NUMBER = Regex("(\\d{1,3})[.)]\\s+(.*)")
+        private val RULE = Regex("([-*_])(\\s*\\1){2,}")
+        private const val ESCAPED = "\\`*_[]()#+-.!|>~"
+        private const val URL_STOP = "<>\"'`)]"
+        private const val URL_TAIL = ".,;:!?"
+        // Widest table drawn as aligned columns (characters)
+        private const val TABLE_MONO = 34
+    }
+}
+
+// Code block: a tinted band behind every line of it
+private class Block(private val color: Int) : LineBackgroundSpan {
+    override fun drawBackground(canvas: Canvas, paint: Paint, left: Int, right: Int, top: Int, baseline: Int, bottom: Int,
+                                text: CharSequence, start: Int, end: Int, lineNumber: Int) {
+        val old = paint.color
+        paint.color = color
+        canvas.drawRect(left.toFloat(), top.toFloat(), right.toFloat(), bottom.toFloat(), paint)
+        paint.color = old
+    }
+}
+
+// Web link in the text colour, underlined
+private class Link(private val url: String, private val go: (String) -> Unit) : ClickableSpan() {
+    override fun onClick(widget: View) = go(url)
+
+    override fun updateDrawState(ds: TextPaint) { ds.isUnderlineText = true }
 }

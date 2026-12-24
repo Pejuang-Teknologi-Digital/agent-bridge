@@ -2,12 +2,12 @@ package config
 
 import "strings"
 
-// Team defaults built into the binary (CI secrets AB_RELAY_URL / AB_TEAM_CODE):
+// Optional private team build: relay and team code built into the binary (AB_RELAY_URL / AB_TEAM_CODE):
 //
 //	go build -ldflags "-X agentbridge/internal/config.BakedRelayURL=$AB_RELAY_URL -X agentbridge/internal/config.BakedTeamCode=$AB_TEAM_CODE"
 //
-// The team code is then readable from the binary: keep the repo and its releases private.
-// Empty in local builds: the relay fields are filled by hand.
+// The team code is then readable from the binary: such a build must never leave the team.
+// Empty in public builds (CI, releases): teams paste their invite code (internal/invite) once.
 var (
 	BakedRelayURL string
 	BakedTeamCode string

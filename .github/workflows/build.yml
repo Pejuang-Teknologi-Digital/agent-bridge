@@ -1,7 +1,6 @@
 name: build
-# Team builds: repo secrets AB_RELAY_URL and AB_TEAM_CODE are built into the binaries
-# (Go: -ldflags -X; Windows island: windows\build.cmd -> src\BuildDefaults.cs).
-# Anyone holding a build can read the team code from it: keep this repo and its releases PRIVATE.
+# Public builds: no relay address or team code inside. Each team pastes its invite code
+# (relay + team code) once in the app. Never pass team secrets to these jobs.
 
 on:
   push:
@@ -24,10 +23,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build AgentBridge.exe
-        env:
-          # Team relay + code built in (empty on forks/PRs: manual setup). Never echo them.
-          AB_RELAY_URL: ${{ secrets.AB_RELAY_URL }}
-          AB_TEAM_CODE: ${{ secrets.AB_TEAM_CODE }}
         run: .\build.cmd
       - name: Test harness (temp homes, no window)
         run: .\tests\run.cmd
@@ -63,13 +58,10 @@ jobs:
       - name: Build amd64 + arm64 (CGO-free)
         env:
           CGO_ENABLED: '0'
-          AB_RELAY_URL: ${{ secrets.AB_RELAY_URL }}
-          AB_TEAM_CODE: ${{ secrets.AB_TEAM_CODE }}
         run: |
           mkdir -p ../dist
-          TEAM="-X 'agentbridge/internal/config.BakedRelayURL=$AB_RELAY_URL' -X 'agentbridge/internal/config.BakedTeamCode=$AB_TEAM_CODE'"
           for arch in amd64 arm64; do
-            GOARCH=$arch go build -trimpath -ldflags "-H=windowsgui -s -w $TEAM" -o build/$arch/agent-bridge.exe ./cmd/agent-bridge
+            GOARCH=$arch go build -trimpath -ldflags "-H=windowsgui -s -w" -o build/$arch/agent-bridge.exe ./cmd/agent-bridge
             cp ../LICENSE ../NOTICE build/$arch/
             (cd build/$arch && 7z a -tzip ../../../dist/agent-bridge-windows-go-$arch.zip agent-bridge.exe LICENSE NOTICE >/dev/null)
           done
@@ -101,12 +93,9 @@ jobs:
       - name: Build arm64 + amd64 (systray needs CGO on macOS)
         env:
           CGO_ENABLED: '1'
-          AB_RELAY_URL: ${{ secrets.AB_RELAY_URL }}
-          AB_TEAM_CODE: ${{ secrets.AB_TEAM_CODE }}
         run: |
-          TEAM="-X 'agentbridge/internal/config.BakedRelayURL=$AB_RELAY_URL' -X 'agentbridge/internal/config.BakedTeamCode=$AB_TEAM_CODE'"
-          GOARCH=arm64 CGO_CFLAGS="-arch arm64" CGO_LDFLAGS="-arch arm64" go build -trimpath -ldflags "-s -w $TEAM" -o build/arm64/agent-bridge ./cmd/agent-bridge
-          GOARCH=amd64 CGO_CFLAGS="-arch x86_64" CGO_LDFLAGS="-arch x86_64" go build -trimpath -ldflags "-s -w $TEAM" -o build/amd64/agent-bridge ./cmd/agent-bridge
+          GOARCH=arm64 CGO_CFLAGS="-arch arm64" CGO_LDFLAGS="-arch arm64" go build -trimpath -ldflags "-s -w" -o build/arm64/agent-bridge ./cmd/agent-bridge
+          GOARCH=amd64 CGO_CFLAGS="-arch x86_64" CGO_LDFLAGS="-arch x86_64" go build -trimpath -ldflags "-s -w" -o build/amd64/agent-bridge ./cmd/agent-bridge
           lipo -create -output build/agent-bridge build/arm64/agent-bridge build/amd64/agent-bridge
           lipo -info build/agent-bridge
       - name: App bundle (menu bar only, unsigned + ad-hoc signature)

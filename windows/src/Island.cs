@@ -9,13 +9,13 @@ using System.Windows.Forms;
 
 namespace AgentBridge
 {
-    // The island, drawn and moved like Tepi's (MIT): a floating capsule under the top edge of the main
-    // screen with Tepi's springs, jelly, shadow, rim and hover swell. Views: idle clock, agent pill,
+    // The island, drawn and moved like Tepi's (MIT): at rest a small notch flush with the top edge (IslandMini.cs),
+    // floating under it when it shows more, with Tepi's springs, jelly, shadow, rim and hover swell. Views: notch, idle pill, agent pill,
     // agents panel (sessions and phone queue), approval / question / plan cards with the inverted
     // reveal and halo, "done" and info toasts, and the first-run wizard (pair phone, connect agents, done).
     partial class Island : Form
     {
-        enum View { Idle, Agent, Approve, Done, Info, Panel, Wiz1, Wiz2, Wiz3 }
+        enum View { Mini, Idle, Agent, Approve, Done, Info, Panel, Wiz1, Wiz2, Wiz3, Wiz0 }
 
         // Logical canvas; transparent pixels click through. The window is sized to the shell each frame.
         const float CanvasW = 700, CanvasH = 720, Pad = 22, Gap = 9;
@@ -49,7 +49,7 @@ namespace AgentBridge
         long lastTick;
 
         // Views and the morph between them
-        View current = View.Idle, previous = View.Idle;
+        View current = View.Mini, previous = View.Mini;
         SizeF prevSize;
         DateTime switchUtc = DateTime.MinValue;
         bool moving;
@@ -101,6 +101,7 @@ namespace AgentBridge
             hoverTimer.Tick += delegate { hoverTimer.Stop(); HoverOpen(); };
             leaveTimer.Tick += delegate { leaveTimer.Stop(); LeaveClose(); };
             EyesInit();
+            MiniInit();
             br.M.Changed += () => Post(OnChanged);
             br.M.Noted += n => Post(() => OnNote(n));
             br.Changed += () => Post(Kick);
@@ -113,7 +114,7 @@ namespace AgentBridge
             {
                 var cp = base.CreateParams;
                 cp.Style = Native.WS_POPUP;
-                cp.ExStyle |= Native.WS_EX_LAYERED | Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE | Native.WS_EX_TOPMOST;
+                cp.ExStyle |= Native.WS_EX_LAYERED | Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE | Native.WS_EX_TOPMOST | ExTransparent;
                 // Distinct from Tepi's window class: both can run
                 cp.ClassName = null;
                 cp.Caption = "AgentBridge.Island";
@@ -137,7 +138,13 @@ namespace AgentBridge
             Place();
             foreach (var s in br.M.Sessions) lastState[s.Id] = s.State;
             slow.Start();
+            through.Start();
             Kick();
+            // Starts tucked in the notch, no morph from the default size
+            sw.Snap(sw.Target);
+            sh.Snap(sh.Target);
+            sr.Snap(sr.Target);
+            topGap.Snap(topGap.Target);
         }
 
         protected override void OnPaint(PaintEventArgs e) { }
@@ -186,26 +193,36 @@ namespace AgentBridge
 
         View Desired()
         {
+            if (wizard == WizInvite) return View.Wiz0;
             if (wizard == 1) return View.Wiz1;
             if (wizard == 2) return View.Wiz2;
             if (wizard == 3) return View.Wiz3;
             if (br.M.Approvals.Count > 0) return View.Approve;
             if (panel) return View.Panel;
             if (toast != null) return toast.V;
-            if (Busy() != null) return View.Agent;
-            return View.Idle;
+            // A working agent shows its pill after a change, then tucks into the notch with a spinner
+            var busy = Busy();
+            if (busy != null && (AgentFresh(busy) || (current == View.Agent && MiniHeld()))) return View.Agent;
+            // Brought out from the edge, or in use: the full pill
+            if (miniPeek || MiniHeld()) return busy != null ? View.Agent : View.Idle;
+            return View.Mini;
         }
 
         AgentSession Busy()
         {
-            AgentSession work = null;
+            AgentSession work = null, held = null;
             foreach (var s in br.M.Sessions)
             {
                 if (s.State == AgentState.Waiting) return s;
                 if (s.State == AgentState.Working && work == null) work = s;
+                if (s.State == AgentState.Done && held == null && Held(s)) held = s;
             }
-            return work;
+            // A finished turn whose Stop waits for the phone stays in the pill ("Menunggu HP · m:ss")
+            return work ?? held;
         }
+
+        // The session's Stop is held for a phone reply (IslandHeld: countdown and terminal hint)
+        bool Held(AgentSession s) { return s != null && s.State == AgentState.Done && br.M.HeldUntil(s.Id) > DateTime.UtcNow; }
 
         int BusyCount()
         {
@@ -218,11 +235,13 @@ namespace AgentBridge
         {
             switch (v)
             {
+                case View.Mini: return MiniSize();
                 case View.Idle: return new SizeF(IdleWidth(), 34);
                 case View.Agent: return new SizeF(AgentWidth(), 38);
                 case View.Approve: return ApproveSize();
                 case View.Done: return new SizeF(414, 70);
                 case View.Info: return new SizeF(InfoWidth(), 42);
+                case View.Wiz0: return new SizeF(WizW, Wiz0Height());
                 case View.Wiz1: return new SizeF(WizW, Wiz1Height());
                 case View.Wiz2: return new SizeF(WizW + 20, Wiz2Height());
                 case View.Wiz3: return new SizeF(414, 70);
@@ -236,6 +255,7 @@ namespace AgentBridge
             {
                 case View.Panel:
                 case View.Approve:
+                case View.Wiz0:
                 case View.Wiz1:
                 case View.Wiz2: return 30;
                 case View.Done:
@@ -268,7 +288,7 @@ namespace AgentBridge
                 current = want;
                 switchUtc = Anim.Reduced ? DateTime.MinValue : DateTime.UtcNow;
                 if (want == View.Panel) { doneUnseen = 0; panelSince = DateTime.UtcNow; }
-                if (want == View.Idle) EyesShown();
+                if (want == View.Idle || want == View.Mini) EyesShown();
                 UpdateCapture();
             }
             var size = Lifted(ViewSize(current));
@@ -276,7 +296,8 @@ namespace AgentBridge
             {
                 // Growing: width leads; shrinking: height leads (Tepi's Kick)
                 bool growing = size.Width * size.Height >= sw.Target * sh.Target;
-                const float zeta = 0.75f;
+                // Into the notch without a bounce
+                float zeta = current == View.Mini ? 0.95f : 0.75f;
                 if (growing) { sw.Tune(300, zeta); sh.Tune(190, zeta); }
                 else { sw.Tune(190, zeta); sh.Tune(300, zeta); }
                 sr.Tune(300, zeta);
@@ -284,9 +305,12 @@ namespace AgentBridge
                 sh.Target = size.Height;
             }
             sr.Target = ViewRadius(current, size);
+            // The notch hangs from the top edge; everything else floats under it (Tepi's topGap)
+            topGap.Tune(380, 0.62f);
+            topGap.Target = current == View.Mini ? 0 : Gap;
             bool hide = (br.C.IslandHidden || (br.C.QuietFull && quiet)) && current != View.Approve && wizard == 0;
             opacity.Target = hide ? 0 : 1;
-            if (Anim.Reduced) { sw.Snap(sw.Target); sh.Snap(sh.Target); sr.Snap(sr.Target); opacity.Snap(opacity.Target); }
+            if (Anim.Reduced) { sw.Snap(sw.Target); sh.Snap(sh.Target); sr.Snap(sr.Target); opacity.Snap(opacity.Target); topGap.Snap(topGap.Target); }
             if (!anim.Enabled) { lastTick = clock.ElapsedTicks; anim.Start(); }
             Frame();
         }
@@ -302,6 +326,7 @@ namespace AgentBridge
             sh.Step(dt);
             sr.Step(dt);
             opacity.Step(dt);
+            topGap.Step(dt);
             squish.Step(dt);
             hoverIn.Step(dt);
             hoverOut.Step(dt);
@@ -315,13 +340,14 @@ namespace AgentBridge
             else if (flipLinear > to) flipLinear = Math.Max(to, flipLinear - dt / 0.45f);
             flip = Ease.InOutCubic(flipLinear);
             Render();
-            moving = !sw.Settled || !sh.Settled || !sr.Settled || !opacity.Settled || !squish.Settled || !hoverIn.Settled ||
+            moving = !sw.Settled || !sh.Settled || !sr.Settled || !opacity.Settled || !topGap.Settled || !squish.Settled || !hoverIn.Settled ||
                      (hoverOutId != null && !hoverOut.Settled) || !agentScroll.Settled || flipLinear != to ||
                      (DateTime.UtcNow - switchUtc).TotalSeconds < 0.32;
             if (!moving && !Live())
             {
                 sw.Snap(sw.Target);
                 sh.Snap(sh.Target);
+                topGap.Snap(topGap.Target);
                 anim.Stop();
             }
             EyesSchedule();
@@ -334,7 +360,9 @@ namespace AgentBridge
             if (current == View.Approve) return !Anim.Reduced || Arming();
             if (current == View.Agent) return !Anim.Reduced;
             // Blinks, glances and gaze run as whole frames
-            if (current == View.Idle && EyesLive()) return true;
+            if (FaceView && EyesLive()) return true;
+            // Working spinner in the notch
+            if (current == View.Mini && !Anim.Reduced && Busy() != null) return true;
             if (current == View.Done && toast != null && (DateTime.UtcNow - toast.Shown).TotalSeconds < 0.8) return true;
             if (current == View.Panel && !Anim.Reduced) foreach (var s in br.M.Sessions) if (s.State == AgentState.Working) return true;
             return false;
@@ -348,6 +376,7 @@ namespace AgentBridge
             if (wizard == 3 && now > wizardCloseAt) { CloseWizard(); return; }
             if (wizard == 1 && br.Link != null && br.Link.Code == null) { NewCode(); dirty = true; }
             if (wizard == 1 || current == View.Panel) dirty = true; // countdown, state words
+            if ((current == View.Agent || current == View.Done) && Held(Busy())) dirty = true; // "Menunggu HP · m:ss"
             // Opened by the tray and never visited: closes by itself
             if (panel && !entered && !pointerOver && (now - panelSince).TotalSeconds > 8) { panel = false; dirty = true; }
             bool full = Native.IsFullscreenOn(Monitor());
@@ -355,6 +384,8 @@ namespace AgentBridge
             string m = DateTime.Now.ToString("HH:mm");
             if (m != minute) { minute = m; dirty = true; }
             if (clock.ElapsedMilliseconds / 30000 != lastTickSlow) { lastTickSlow = clock.ElapsedMilliseconds / 30000; br.M.Tick(); }
+            // Time-based changes (agent pill back into the notch)
+            if (Desired() != current) dirty = true;
             if (dirty) Kick();
         }
         long lastTickSlow;
@@ -371,9 +402,12 @@ namespace AgentBridge
             float H = Math.Max(6, sh.Value - jelly * Clamp(sw.Velocity * 0.005f, -3, 3));
             float R = Clamp(sr.Value, 0, Math.Min(W, H) / 2);
             int pxW = Math.Min(canvasPxW, 2 * (int)Math.Ceiling((W / 2 + Pad) * scale));
-            int pxH = Math.Min(canvasPxH, (int)Math.Ceiling((Gap + H + Pad) * scale));
+            // Attached (notch): no gap; floating: Gap under the top edge
+            // (dragged away from the top: room for the shadow above, placed by IslandPlace)
+            float gap = ShellTop();
+            int pxH = Math.Min(canvasPxH, (int)Math.Ceiling((gap + H + Pad) * scale));
             frameLeft = FrameLeft(pxW);
-            frameTop = topY;
+            frameTop = FrameTop(H);
             g.ResetTransform();
             g.ResetClip();
             g.SetClip(new Rectangle(0, 0, pxW, pxH));
@@ -384,14 +418,15 @@ namespace AgentBridge
             p.T = Ink.Base;
             drawing = new List<Hit>();
             float cx = pxW / scale / 2f;
-            shell = new RectangleF(cx - W / 2, Gap, W, H);
+            shell = new RectangleF(cx - W / 2, gap, W, H);
+            shellR = R;
             float alpha = Ease.Clamp01(opacity.Value);
             if (alpha > 0.01f)
             {
                 p.Alpha = alpha;
                 ShadowLayers(shell, R, alpha);
                 DrawHalo(shell, R);
-                using (var path = Ink.Round(shell, R))
+                using (var path = ShellPath(shell, R, ShapeGap))
                 {
                     if (flip < 0.999f)
                     {
@@ -404,7 +439,7 @@ namespace AgentBridge
                     if (flip > 0.001f)
                     {
                         // Inversion spreads from where the island hangs
-                        float ox0 = shell.X + W / 2, oy0 = shell.Y;
+                        float ox0 = shell.X + W / 2, oy0 = GrowUp ? shell.Bottom : shell.Y;
                         float rad = flip * (float)Math.Sqrt(W * W / 4 + H * H) + 1;
                         var st = g.Save();
                         g.SetClip(path, CombineMode.Intersect);
@@ -520,12 +555,14 @@ namespace AgentBridge
         {
             switch (v)
             {
+                case View.Mini: DrawMini(w, h); break;
                 case View.Idle: DrawIdle(w, h); break;
                 case View.Agent: DrawAgent(w, h); break;
                 case View.Approve: DrawApprove(w, h); break;
                 case View.Done: DrawDone(w, h); break;
                 case View.Info: DrawInfo(w, h); break;
                 case View.Panel: DrawPanel(w, h); break;
+                case View.Wiz0: DrawWiz0(w, h); break;
                 case View.Wiz1: DrawWiz1(w, h); break;
                 case View.Wiz2: DrawWiz2(w, h); break;
                 case View.Wiz3: DrawWiz3(w, h); break;
@@ -709,8 +746,9 @@ namespace AgentBridge
 
         static string AgentKind(AgentSession s) { return AgentKinds.Tag(s.Agent); }
 
-        static string AgentLine(AgentSession s)
+        string AgentLine(AgentSession s)
         {
+            if (Held(s)) return HeldLine(s);
             if (s.State == AgentState.Waiting) return s.Activity.Length > 0 ? s.Activity : Lang.T("Menunggu izin");
             if (s.Tool.Length == 0) return s.Activity;
             string label = Tools.Label(s.Tool);
@@ -748,10 +786,8 @@ namespace AgentBridge
         {
             float a = Math.Min(160, p.Measure(s.Project, Ink.Semi(13f))), b = Math.Min(230, p.Measure(AgentLine(s), Ink.Mono(12f)) + 2);
             var u = br.M.UsageOf(s.Id);
-            float k = Math.Min(130, p.Measure(KindModel(s, u), Ink.Small(11f))) + 8;
-            float c = CtxWidth(u, Ink.Small(11f));
-            if (c > 0) c += 10;
-            return Clamp(RingText + a + 10 + k + c + b + PillEnd + (more > 0 ? 26 : 0), 180, 560);
+            float k = UsageWidth(KindModel(s, u), u, Ink.Small(11f), 130) + 10;
+            return Clamp(RingText + a + 8 + k + b + PillEnd + (more > 0 ? 26 : 0), 180, 600);
         }
 
         float AgentWidth()
@@ -770,7 +806,7 @@ namespace AgentBridge
             var s = Busy();
             if (s == null) return;
             float cy = h / 2;
-            bool waiting = s.State == AgentState.Waiting;
+            bool waiting = s.State == AgentState.Waiting || Held(s);
             if (waiting) p.Icon(Ink.IcoTerminal, 13f, p.T.Text, PillEnd + Ink.IconHalf(Ink.IcoTerminal, 13f), cy);
             else CalmSpinner(RingX, cy, 7.5f, p.T.Text);
             float x = RingText, right = w - PillEnd;
@@ -779,10 +815,7 @@ namespace AgentBridge
             x += Math.Min(160, p.Measure(s.Project, semi)) + 8;
             // Agent kind, model and context window (status line)
             var u = br.M.UsageOf(s.Id);
-            string kind = KindModel(s, u);
-            p.Text(kind, Ink.Small(11f), p.T.Sub, x, cy, 130, StringAlignment.Near);
-            x += Math.Min(130, p.Measure(kind, Ink.Small(11f))) + 10;
-            if (u != null && u.Pct >= 0) x += DrawCtx(x, cy, u.Pct, Ink.Small(11f)) + 10;
+            x += DrawUsage(x, cy, KindModel(s, u), u, Ink.Small(11f), 130) + 10;
             int more = BusyCount() - 1;
             if (more > 0) { TextEnd("+" + more, Ink.Small(11.5f), p.T.Sub, right, cy, 2000); right -= 26; }
             string line = AgentLine(s);
@@ -842,6 +875,8 @@ namespace AgentBridge
             TextEnd(tail, Ink.Small(11.5f), p.T.Sub, w - CardEnd, cy - 10, 2000);
             string recap = TurnRecap(s);
             string body = s.LastMessage.Length > 0 ? Fmt.Visible(Fmt.OneLine(s.LastMessage, 200)) : Lang.T("Menunggu balasanmu");
+            // Waiting for the phone: how to take the terminal back instead
+            if (Held(s)) { body = HeldHint; recap = ""; }
             p.Text(recap.Length > 0 ? recap + " · " + body : body, Ink.Text(12f), p.T.Sub, tx, cy + 10, w - tx - CardEnd, StringAlignment.Near);
             AddHit(new RectangleF(0, 0, w, h), "done", () => { toast = null; OpenPanel(); });
         }
@@ -1353,17 +1388,18 @@ namespace AgentBridge
             var u = br.M.UsageOf(s.Id);
             string word = StateWord(s);
             var sf = Ink.Small(11f);
-            float ww = p.Measure(word, sf), cw = CtxWidth(u, sf);
-            float kindMax = Math.Max(40, right - ww - (cw > 0 ? cw + 14 : 0) - 12 - px);
-            p.Text(KindModel(s, u) + (s.Profile.Length > 0 ? " · " + s.Profile : ""), sf, p.T.Sub, px, cy - 9.5f, Math.Min(220, kindMax), StringAlignment.Near);
+            float ww = p.Measure(word, sf);
+            // "Opus · 7h 18% · ctx 63%": the model gives way first
+            float kindMax = Math.Max(40, Math.Min(220, right - ww - 12 - px - UsageTailW(u, sf)));
+            DrawUsage(px, cy - 9.5f, KindModel(s, u) + (s.Profile.Length > 0 ? " · " + s.Profile : ""), u, sf, kindMax);
             TextEnd(word, sf, p.T.Sub, right, cy - 10, 2000);
-            if (cw > 0) DrawCtx(right - ww - 12 - cw, cy - 10, u.Pct, sf);
             string meta = queue.Count > 0 ? Lang.F("{0} antre", queue.Count) : "";
             var mf = Ink.Small(11f);
             float lineW = right - 60 - (meta.Length > 0 ? p.Measure(meta, mf) + 12 : 0);
             if (meta.Length > 0) TextEnd(meta, mf, p.T.Hint, right, cy + 10, 2000);
             string line;
             if (s.Idle) line = queue.Count > 0 ? Lang.T("diam — dikirim saat sesi dipakai lagi") : s.Activity;
+            else if (Held(s)) line = HeldLine(s) + " · " + HeldHint;
             else if ((s.State == AgentState.Done || s.State == AgentState.Ended) && s.LastMessage.Length > 0) line = Fmt.Visible(Fmt.OneLine(s.LastMessage, 200));
             else line = AgentLine(s);
             if (s.State == AgentState.Done || s.Idle) p.Text(line, Ink.Text(12f), p.T.Sub, 60, cy + 10, lineW, StringAlignment.Near);
@@ -1435,6 +1471,8 @@ namespace AgentBridge
         public void StartWizard()
         {
             panel = false;
+            // No relay yet: the team invite code first (IslandInvite.cs), then the QR
+            if (StartInvite()) return;
             wizard = 1;
             wizardNote = "";
             NewCode();
@@ -1453,7 +1491,7 @@ namespace AgentBridge
 
         void OnPaired()
         {
-            if (wizard == 1) ToAgents();
+            if (wizard == 1 || wizard == WizInvite) ToAgents();
             Kick();
         }
 
@@ -1633,7 +1671,7 @@ namespace AgentBridge
             return null;
         }
 
-        bool InShape(PointF pt) { return RectangleF.Inflate(shell, 2, 2).Contains(pt); }
+        bool InShape(PointF pt) { return InShell(pt); }
 
         protected override void OnMouseMove(MouseEventArgs e)
         {
@@ -1686,6 +1724,8 @@ namespace AgentBridge
         {
             if (pointerOver || !panel) return;
             panel = false;
+            // Closed by leaving: straight back into the notch
+            miniPeek = false;
             Kick();
         }
 
@@ -1754,6 +1794,7 @@ namespace AgentBridge
                 eyeTimer.Dispose();
                 eyeShape.Dispose();
                 hoverTimer.Dispose();
+                through.Dispose();
                 leaveTimer.Dispose();
                 p.Dispose();
                 measure.Dispose();

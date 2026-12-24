@@ -139,6 +139,12 @@ going with that text as the next instruction.
   `stop_hook_active` is true (each item is an explicit user command). An empty queue answers as before
   (held reply when enabled, else empty), so it never loops. The session goes back to `working` with
   activity `Perintah dari HP`; the next item waits for the following Stop.
+- Mid-turn (Claude Code only, both builds): at the session's next `PostToolUse` hook the laptop takes
+  **every** live item at once (marked sent, state published) and answers immediately (no hold; the hook
+  has a 5 s timeout) with
+  `{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"Pesan dari HP pengguna (dikirim saat kamu bekerja), perlakukan seperti pesan pengguna:\n<text 1>\n\n<text 2>"}}`.
+  Without live items `PostToolUse` answers empty as before. Stop delivery stays the fallback for a turn
+  with no tool step left; a held Stop still takes a new item at once. Codex and Gemini are untouched.
 - Item ids and session handles are positive ints, unique per laptop run.
 - The phone should confirm on the device (biometric/PIN, like approvals) before sending `queue`.
 - Every decide reply is `{"ok":true}` even when ignored; read the next state to see the result (except `chat`).
@@ -188,6 +194,38 @@ laptop -> relay  {"t":"res","rid":"1a","status":200,
 `rid` ≤ 32 chars; at most 8 requests in flight (more get `status:503`); non-200 answers carry no
 `x-tepi-mac` and an empty body. The laptop reconnects with backoff 2→60 s and drops the link after
 80 s of silence. A 403 on the upgrade (wrong team code / not allowed) shows as "relay menolak (403)".
+
+### Team invite code (`ab1-`)
+
+One string that carries the relay address and the team code, pasted once on each laptop (Windows island,
+Go build). Phones never see it: they get the relay address from the pairing QR as before.
+
+```
+ab1-<base64url, no padding, of compact UTF-8 JSON>
+{"r":"https://relay.example.com","t":"<team code>"}             required
+{"r":"https://relay.example.com/sub","t":"<team code>","n":"Tim Inti"}   with the optional team name
+```
+
+- Keys in this order, no spaces; strings escape only `"`, `\` and control characters (both builds write the same
+  bytes). Readers ignore unknown keys and key order.
+- `r`: same rule as the relay address setting: absolute `https://` URL without a query (`http://` only for
+  `localhost` / `127.0.0.1`); a trailing `/` is dropped. A path is allowed (relay behind a reverse-proxy path).
+- `t`: the relay's `X-Relay-Team` rule, 8–128 characters, printable ASCII without spaces (`0x21`–`0x7E`).
+- `n`: optional display name, control characters dropped, ≤ 64 characters.
+- Reading: whitespace and new lines are trimmed and the first `ab1-[A-Za-z0-9_-]+` run inside any pasted text is
+  taken (so a chat message with the code in it works); stray `=` padding is accepted. Anything else is refused
+  with an Indonesian reason (no `ab1-`, broken base64/JSON, non-string fields, bad relay, bad team code).
+- Applying: relay address → `config.json` (`relayUrl`, `relayOn: true`, `teamName`), team code → the secret store
+  (`relay.team`: DPAPI on Windows, mode 0600 file on macOS), relay restarted. `lanOn` becomes `false` unless
+  `lanChosen` is `true` (the Wi-Fi switch was set by hand), so a relay-joined install opens no LAN port.
+- Making one: only when the relay address and team code are both set; built from the saved values.
+- CLI (scripted installs; the app must not be running): `AgentBridge.exe --join <code>` /
+  `agent-bridge join <code>` (or `--join`), prints the result, exit 0 joined / 1 refused.
+- Test vector (both builds): relay `https://relay.example.com`, team `tim-pejuang-01`, no name →
+  `ab1-eyJyIjoiaHR0cHM6Ly9yZWxheS5leGFtcGxlLmNvbSIsInQiOiJ0aW0tcGVqdWFuZy0wMSJ9`.
+
+The code is a secret: whoever has it can link a laptop to the team relay (it does not open anyone's phone or
+sessions, which stay sealed with each laptop↔phone pair key). Rotate by changing the code in `RELAY_TEAMS`.
 
 ## Hook side (agents → laptop, local only)
 

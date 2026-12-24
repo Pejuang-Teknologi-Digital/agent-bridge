@@ -131,3 +131,44 @@ func TestQueueOffAndOtherAgents(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestE2EQueueMidTurn(t *testing.T) {
+	r := newRig(t, 30)
+	tool := `,"tool_name":"Bash","tool_input":{"command":"ls"}`
+	wait(t, r.hook("/hook", `{"hook_event_name":"UserPromptSubmit","session_id":"m1","cwd":"/p/mid"}`))
+	s := r.poll(session("mid")).(*ojson.Object)
+	sid := ojson.Num(s, "id", 0)
+	if got := wait(t, r.hook("/hook", `{"hook_event_name":"PostToolUse","session_id":"m1"`+tool+`}`)); got != "" {
+		t.Fatal("no queue, post tool answered:", got)
+	}
+	r.decide(ojson.New("queue", ojson.New("session", sid, "text", "cek juga README")))
+	r.decide(ojson.New("queue", ojson.New("session", sid, "text", "lalu jalankan tes")))
+	r.poll(queueLen("mid", 2))
+	got := wait(t, r.hook("/hook", `{"hook_event_name":"PostToolUse","session_id":"m1"`+tool+`}`))
+	hso := ojson.Obj(ojson.ParseObject([]byte(got)), "hookSpecificOutput")
+	if ojson.Str(hso, "hookEventName") != "PostToolUse" || ojson.Str(hso, "additionalContext") != MidTurnLead+"cek juga README\n\nlalu jalankan tes" {
+		t.Fatal(got)
+	}
+	// Both marked sent at once; nothing left for the next step or the Stop
+	s = r.poll(queueLen("mid", 0)).(*ojson.Object)
+	sent := 0
+	for _, q := range ojson.Arr(s, "queue") {
+		if ojson.Str(q, "state") == "sent" {
+			sent++
+		}
+	}
+	if sent != 2 {
+		t.Fatal(ojson.String(s))
+	}
+	if got := wait(t, r.hook("/hook", `{"hook_event_name":"PostToolUse","session_id":"m1"`+tool+`}`)); got != "" {
+		t.Fatal("delivered twice:", got)
+	}
+	if got := wait(t, r.hook("/hook", `{"hook_event_name":"Stop","session_id":"m1"}`)); got != "" {
+		t.Fatal("stop blocked after mid-turn delivery:", got)
+	}
+	// Codex: PostToolUse untouched
+	wait(t, r.hook("/hook/codex", `{"hook_event_name":"UserPromptSubmit","session_id":"c7","cwd":"/p/cx7"}`))
+	if got := wait(t, r.hook("/hook/codex", `{"hook_event_name":"PostToolUse","session_id":"c7"`+tool+`}`)); got != "" {
+		t.Fatal("codex post tool:", got)
+	}
+}

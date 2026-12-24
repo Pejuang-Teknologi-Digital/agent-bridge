@@ -41,7 +41,7 @@ namespace AgentBridge
         // Idle and at rest: wake for the next blink or glance, or when the pointer moves the gaze
         void EyesSchedule()
         {
-            bool want = current == View.Idle && EyesOn && !anim.Enabled && opacity.Target > 0 && IsHandleCreated;
+            bool want = FaceView && EyesOn && !anim.Enabled && opacity.Target > 0 && IsHandleCreated;
             if (!want) { eyeTimer.Stop(); return; }
             double wait = Math.Max(0.03, (eyeDueUtc - DateTime.UtcNow).TotalSeconds);
             if (EyesFollow) wait = Math.Min(wait, 0.1);
@@ -51,7 +51,7 @@ namespace AgentBridge
 
         void EyesTick()
         {
-            if (current != View.Idle || !EyesOn || anim.Enabled) { eyeTimer.Stop(); return; }
+            if (!FaceView || !EyesOn || anim.Enabled) { eyeTimer.Stop(); return; }
             bool due = DateTime.UtcNow >= eyeDueUtc;
             if (!due && EyesFollow)
             {
@@ -65,7 +65,7 @@ namespace AgentBridge
             Frame();
         }
 
-        bool EyesLive() { return current == View.Idle && EyesOn && eyeWait <= 1.5 / EyeFps; }
+        bool EyesLive() { return FaceView && EyesOn && eyeWait <= 1.5 / EyeFps; }
 
         // Centred at k size
         void DrawEyes(float cx, float cy, float k)
@@ -259,7 +259,7 @@ namespace AgentBridge
             moodSide = side;
             moodFailed = failed;
             moodQueuedUtc = DateTime.UtcNow;
-            if (current == View.Idle) { EyesShown(); Kick(); }
+            if (FaceView) { EyesShown(); Kick(); }
         }
 
         // Idle view just appeared

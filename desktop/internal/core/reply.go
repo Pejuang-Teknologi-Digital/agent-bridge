@@ -231,3 +231,14 @@ func SimilarLive(rules map[string]time.Time, pattern string, now time.Time) bool
 	until, ok := rules[pattern]
 	return ok && until.After(now)
 }
+
+// MidTurnLead heads phone commands handed to Claude at a PostToolUse (additionalContext).
+const MidTurnLead = "Pesan dari HP pengguna (dikirim saat kamu bekerja), perlakukan seperti pesan pengguna:\n"
+
+// MidTurnOutput: Claude Code PostToolUse output that puts text into the model's context right away.
+func MidTurnOutput(text string) string {
+	if text == "" {
+		return ""
+	}
+	return ojson.String(ojson.New("hookSpecificOutput", ojson.New("hookEventName", "PostToolUse", "additionalContext", MidTurnLead+text)))
+}

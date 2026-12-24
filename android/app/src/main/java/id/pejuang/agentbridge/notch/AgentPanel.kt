@@ -21,8 +21,10 @@ import id.pejuang.agentbridge.Usage
 import id.pejuang.agentbridge.Words
 import id.pejuang.agentbridge.shortModel
 import id.pejuang.agentbridge.shortTokens
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 // The notch opened by a tap: agents and their tokens, the command queue, a few controls,
 // and one session up close (last lines, queued commands, a new command). Works without the app.
@@ -40,6 +42,18 @@ class AgentPanel(host: Host, private val pc: Pc, private val ctl: Controls) : Sc
     private var tab = AGENTS
     // Session up close, by handle; 0 none
     private var session = 0
+    // Just swiped back from: still drawn while it slides out
+    private var gone = 0
+
+    // Sideways swipe, as in Tepi: the page follows the finger, the neighbour rides along
+    private val shift = Spring(0f, 0.3f)
+    private var beside = NO_PAGE
+    // Neighbour to the right 1, to the left -1
+    private var side = 1
+    private var dragging = false
+    // Taps are laid only for the page at rest
+    private var hot = true
+    private var wide = 0f
 
     // Last lines of that session (protocol 5)
     private var lines: List<ChatLine> = emptyList()
@@ -62,12 +76,16 @@ class AgentPanel(host: Host, private val pc: Pc, private val ctl: Controls) : Sc
 
     // Opened fresh: the list, not an old session
     fun reset() {
+        dragging = false
+        shift.snap(0f)
+        beside = NO_PAGE
         tab = AGENTS
         leave()
     }
 
     private fun leave() {
         session = 0
+        gone = 0
         lines = emptyList()
         chatFor = 0
         loaded = false
@@ -76,36 +94,166 @@ class AgentPanel(host: Host, private val pc: Pc, private val ctl: Controls) : Sc
 
     private fun run(): AgentRun? = if (session == 0) null else pc.runs.firstOrNull { it.handle == session }
 
+    // While a finger drags, the height blends toward the neighbour
     override fun panelHeight(w: Float): Float {
         cv = null
+        if (wide <= 0f) wide = w
+        check()
+        val h = tall(current(), w)
+        val b = beside
+        if (!dragging || b == NO_PAGE) return h
+        return h + (tall(b, w) - h) * min(1f, abs(shift.value) / (w + ui.pad * 2))
+    }
+
+    private fun tall(kind: Int, w: Float): Float {
         measureBox.set(0f, 0f, w, 100_000f)
-        return lay(measureBox) - measureBox.top
+        return page(measureBox, kind) - measureBox.top
     }
 
     override fun drawPanel(c: Canvas, r: RectF, a: Float) {
         taps.clear()
         cv = c
         alpha = a
-        try { lay(r) } finally { cv = null }
+        wide = r.width()
+        try { draw(c, r) } finally { cv = null; hot = true }
         if (session != 0) fetch()
     }
 
-    // Returns the bottom of what it laid out
-    private fun lay(r: RectF): Float {
+    // The session went away, or the neighbour became the page itself
+    private fun check() {
         if (session != 0 && run() == null) leave()
-        if (session != 0) return detail(r)
-        var y = tabs(r)
-        y = when (tab) {
-            QUEUE -> queue(r, y)
-            CONTROL -> control(r, y)
-            else -> agents(r, y)
-        }
-        return y
+        if (beside == current()) { beside = NO_PAGE; if (!dragging) shift.snap(0f) }
     }
+
+    private fun current() = if (session != 0) DETAIL else tab
+
+    private fun draw(c: Canvas, r: RectF) {
+        check()
+        val cur = current()
+        val b = beside
+        val o = shift.value
+        if (b == NO_PAGE && o == 0f) { page(r, cur); return }
+        hot = false
+        val w = r.width() + ui.pad * 2
+        if (cur != DETAIL && b != DETAIL) {
+            // Between tabs the bar stays; its mark follows the finger
+            val p = if (b == NO_PAGE) 0f else min(1f, abs(o) / w)
+            val y = tabs(r, if (b == NO_PAGE) cur.toFloat() else cur + (b - cur) * p)
+            slid(c, o) { content(r, y, cur) }
+            if (b != NO_PAGE) slid(c, o + side * w) { content(r, y, b) }
+        } else {
+            // To and from a session the whole page moves
+            slid(c, o) { page(r, cur) }
+            if (b != NO_PAGE) slid(c, o + side * w) { page(r, b) }
+        }
+    }
+
+    private inline fun slid(c: Canvas, dx: Float, f: () -> Unit) {
+        val at = c.save()
+        c.translate(dx, 0f)
+        try { f() } finally { c.restoreToCount(at) }
+    }
+
+    // A whole page: a tab under the bar, or a session up close. Returns its bottom.
+    private fun page(r: RectF, kind: Int): Float {
+        if (kind == DETAIL) return detailPage(r)
+        return content(r, tabs(r, kind.toFloat()), kind)
+    }
+
+    private fun content(r: RectF, y: Float, kind: Int): Float = when (kind) {
+        QUEUE -> queue(r, y)
+        CONTROL -> control(r, y)
+        else -> agents(r, y)
+    }
+
+    // The session just left, drawn as it slides away
+    private fun detailPage(r: RectF): Float {
+        if (session != 0) return detail(r)
+        if (gone == 0) return r.top
+        session = gone
+        try { return detail(r) } finally { session = 0 }
+    }
+
+    // Swipe: begins once the finger has picked the sideways axis
+    fun grab() {
+        dragging = true
+        shift.snap(0f)
+        beside = NO_PAGE
+        if (session == 0 && gone != 0) leave()
+    }
+
+    // Finger dx from where the swipe began; calm moves nothing until it lets go
+    fun swipe(dx: Float, calm: Boolean) {
+        dragging = true
+        val cur = current()
+        side = if (dx < 0f) 1 else -1
+        val n = next(cur, side)
+        beside = n
+        if (calm) { shift.snap(0f); return }
+        // Nothing further: the page resists
+        shift.snap(if (n == NO_PAGE) dx * RESIST else dx)
+    }
+
+    // Right of a tab is the next tab; left of a session is the list it came from
+    private fun next(cur: Int, dir: Int): Int {
+        if (cur == DETAIL) return if (dir < 0) tab else NO_PAGE
+        val n = cur + dir
+        return if (n in AGENTS..CONTROL) n else NO_PAGE
+    }
+
+    // True when the page changed; then the neighbour slides out on a spring
+    fun letGo(dx: Float, vx: Float, done: Boolean, calm: Boolean): Boolean {
+        dragging = false
+        val b = beside
+        val w = wide + ui.pad * 2
+        val fast = abs(vx) > ui.dp(FLING_DP)
+        val far = (abs(dx) > w * COMMIT || (fast && vx * dx > 0f)) && !(fast && vx * dx < 0f)
+        if (b == NO_PAGE || b == DETAIL || !done || !far) {
+            if (calm) { finish(); return false }
+            shift.to(0f, SETTLE)
+            shift.push(if (b == NO_PAGE) vx * RESIST else vx)
+            return false
+        }
+        val old = current()
+        if (old == DETAIL) { gone = session; session = 0 }
+        tab = b
+        if (calm) { finish(); return true }
+        // The new page was riding beside; now the old one does
+        shift.snap(shift.value + side * w)
+        beside = old
+        side = -side
+        shift.to(0f, SETTLE)
+        shift.push(vx)
+        return true
+    }
+
+    // Screen off or a new touch: straight to the end
+    fun halt() {
+        dragging = false
+        finish()
+    }
+
+    private fun finish() {
+        shift.snap(0f)
+        if (beside == DETAIL || (session == 0 && gone != 0)) leave()
+        beside = NO_PAGE
+    }
+
+    // One frame of the settle; true while moving
+    fun step(dt: Float): Boolean {
+        if (dragging) return false
+        if (beside == NO_PAGE && shift.value == 0f && shift.target == 0f && shift.v == 0f) return false
+        if (shift.step(dt)) return true
+        finish()
+        return false
+    }
+
+    // A finger mid-settle: land first, so taps hit what is shown
+    override fun touched() { if (!dragging) finish() }
 
     // Drawing helpers; nothing happens while measuring
     private fun spot(id: Int, l: Float, t: Float, rr: Float, b: Float): RectF =
-        if (cv != null) taps.add(id, l, t, rr, b) else box.apply { set(l, t, rr, b) }
+        if (cv != null && hot) taps.add(id, l, t, rr, b) else box.apply { set(l, t, rr, b) }
 
     private fun text(s: CharSequence, p: TextPaint, x: Float, base: Float, w: Float, a: Float = alpha) { cv?.let { ui.text(it, s, p, x, base, w, a) } }
     private fun end(s: CharSequence, p: TextPaint, x: Float, base: Float, a: Float = alpha) { cv?.let { ui.textEnd(it, s, p, x, base, a) } }
@@ -126,21 +274,21 @@ class AgentPanel(host: Host, private val pc: Pc, private val ctl: Controls) : Sc
         fill(box, ui.dp(1.5f), ctxColor(ui, pct))
     }
 
-    // Segmented tabs at the top
-    private fun tabs(r: RectF): Float {
+    // Segmented tabs at the top; the mark sits at tab index `mark`, between two while swiping
+    private fun tabs(r: RectF, mark: Float): Float {
         val h = ui.dp(TAB_DP)
         box.set(r.left, r.top, r.right, r.top + h)
         fill(box, h / 2, ui.fill)
         val names = intArrayOf(R.string.notch_tab_agents, R.string.notch_tab_queue, R.string.notch_tab_control)
         val w = r.width() / names.size
+        val ml = r.left + mark * w
+        tmp.set(ml + ui.dp(2f), r.top + ui.dp(2f), ml + w - ui.dp(2f), r.top + h - ui.dp(2f))
+        fill(tmp, tmp.height() / 2, ui.fillStrong)
+        val lit = mark.roundToInt()
         for (i in names.indices) {
             val l = r.left + i * w
             val b = spot(TAB + i, l, r.top, l + w, r.top + h)
-            val on = i == tab
-            if (on) {
-                tmp.set(b.left + ui.dp(2f), b.top + ui.dp(2f), b.right - ui.dp(2f), b.bottom - ui.dp(2f))
-                fill(tmp, tmp.height() / 2, ui.fillStrong)
-            }
+            val on = i == lit
             var label = str(names[i])
             if (i == QUEUE) { val n = queued().count { !it.second.sent }; if (n > 0) label += " $n" }
             mid(label, if (on) ui.label else ui.body, (b.left + b.right) / 2, (b.top + b.bottom) / 2, w - ui.s8)
@@ -205,7 +353,7 @@ class AgentPanel(host: Host, private val pc: Pc, private val ctl: Controls) : Sc
         dot(r.right - sw + ui.dp(1f), y + ui.dp(11f), ui.dp(3f), tone)
         end(state, ui.body, r.right, y + ui.dp(15f))
         val c = it.ctx
-        val tokens = if (c == null) "" else listOf(if (c.size > 0) "${shortTokens(c.used)} / ${shortTokens(c.size)}" else shortTokens(c.used), "${c.pct}%")
+        val tokens = if (c == null) "" else listOf(if (c.size > 0) "${shortTokens(c.used)} / ${shortTokens(c.size)}" else shortTokens(c.used), "ctx ${c.pct}%")
             .filter { s -> s.isNotEmpty() && s != "0" }.joinToString(" \u00b7 ")
         val tw = if (tokens.isEmpty()) 0f else ui.wide(tokens, ui.small) + ui.s8
         val who = listOf(if (it.project.isEmpty()) "" else it.agent, shortModel(it.model)).filter { s -> s.isNotEmpty() }.joinToString(" \u00b7 ")
@@ -351,7 +499,7 @@ class AgentPanel(host: Host, private val pc: Pc, private val ctl: Controls) : Sc
         val c = it.ctx
         val model = shortModel(it.model)
         if (c != null || model.isNotEmpty()) {
-            val tokens = if (c == null) "" else (if (c.size > 0) "${shortTokens(c.used)} / ${shortTokens(c.size)} \u00b7 " else "") + "${c.pct}%"
+            val tokens = if (c == null) "" else (if (c.size > 0) "${shortTokens(c.used)} / ${shortTokens(c.size)} \u00b7 " else "") + "ctx ${c.pct}%"
             text(listOf(it.agent, model).filter { s -> s.isNotEmpty() }.joinToString(" \u00b7 "), ui.small, r.left, y + ui.dp(10f), r.width() - ui.wide(tokens, ui.small) - ui.s8)
             if (tokens.isNotEmpty()) end(tokens, ui.small, r.right, y + ui.dp(10f))
             if (c != null) bar(r.left, y + ui.dp(15f), r.right, c.pct)
@@ -488,6 +636,15 @@ class AgentPanel(host: Host, private val pc: Pc, private val ctl: Controls) : Sc
         const val AGENTS = 0
         const val QUEUE = 1
         const val CONTROL = 2
+        // Pages for the swipe: the tabs above, a session up close, or none
+        const val DETAIL = 3
+        const val NO_PAGE = -1
+
+        // Swipe: share of the width or a fling turns the page; the ends give a quarter
+        const val COMMIT = 0.3f
+        const val FLING_DP = 500f
+        const val RESIST = 0.25f
+        val SETTLE = Tune(420f, 41f)
 
         const val OFF = 0
         const val BACK = 1

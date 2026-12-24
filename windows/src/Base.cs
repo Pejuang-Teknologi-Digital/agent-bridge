@@ -126,7 +126,7 @@ namespace AgentBridge
         public int PhonePort { get { return Int("phonePort", 0); } set { Set("phonePort", value); } }
         public int Wait { get { return Int("wait", 110); } }
         public bool HoldAsks { get { return Bool("holdAsks", true); } }
-        public bool ReplyOn { get { return Bool("replyOn", false); } set { Set("replyOn", value); } }
+        public bool ReplyOn { get { return Bool("replyOn", true); } set { Set("replyOn", value); } }
         public int ReplyWait { get { return Int("replyWait", AgentReply.WaitDefault); } set { Set("replyWait", value); } }
         public bool QueueOn { get { return Bool("queueOn", true); } set { Set("queueOn", value); } }
         // Claude Code sessions that started before this app: transcript tails, read-only, local
@@ -137,6 +137,10 @@ namespace AgentBridge
         public string RelayUrl { get { return Str("relayUrl", Baked.RelayUrl); } set { Set("relayUrl", value); } }
         // Windows island only: LAN listener for the phone (off by default when the team relay is baked in)
         public bool LanOn { get { return Bool("lanOn", !Baked.Has); } set { Set("lanOn", value); } }
+        // The Wi-Fi switch was set by hand: joining a team relay then leaves it as it is
+        public bool LanChosen { get { return Bool("lanChosen", false); } set { Set("lanChosen", value); } }
+        // Team name from the invite code, display only
+        public string TeamName { get { return Str("teamName", ""); } set { Set("teamName", value); } }
         public string Lang { get { return Str("lang", "id"); } set { Set("lang", value); } }
         public bool Light { get { return Bool("light", false); } set { Set("light", value); } }
         public bool WizardDone { get { return Bool("wizardDone", false); } set { Set("wizardDone", value); } }

@@ -7,8 +7,10 @@ AgentBridge untuk macOS
    buka Pengaturan Sistem > Privasi & Keamanan, gulir ke bawah, klik "Tetap Buka"
    lalu masukkan kata sandi Mac. Cukup sekali.
    (Alternatif lewat Terminal: xattr -dr com.apple.quarantine /Applications/AgentBridge.app)
-4. Halaman agent-bridge terbuka di browser dengan QR. Pindai dari aplikasi di HP.
-5. Klik "Hubungkan semua". Selesai.
+4. Halaman agent-bridge terbuka di browser. Punya kode undangan tim (ab1-...)? Tempel lalu
+   klik "Gabung". Tidak punya: klik "Lewati (Wi-Fi saja)".
+5. Pindai QR dari aplikasi Agent Bridge di HP.
+6. Klik "Hubungkan semua". Selesai.
 
 Ikon agent-bridge ada di menu bar (kanan atas). Aplikasi menyala sendiri setiap Mac dinyalakan.
-Pengaturan lain ada di menu bar > Pengaturan... > Lanjutan.
+Pengaturan lain ada di menu bar > Pengaturan... (HP dan akun, Agen coding, Notifikasi).

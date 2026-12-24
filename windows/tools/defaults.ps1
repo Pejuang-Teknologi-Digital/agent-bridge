@@ -1,5 +1,5 @@
-# Writes src\BuildDefaults.cs from AB_RELAY_URL and AB_TEAM_CODE (CI secrets). Values are never printed.
-# Both absent: empty defaults, the app asks in Settings > HP dan akun.
+# Writes src\BuildDefaults.cs from AB_RELAY_URL and AB_TEAM_CODE (optional private team build). Values are never printed.
+# Both absent (public builds, CI): empty defaults; each team pastes its invite code in the app.
 param([string]$Out)
 $enc = New-Object System.Text.UTF8Encoding($false)
 function B64([string]$name) {
@@ -21,6 +21,6 @@ namespace AgentBridge
 }
 "@
 [System.IO.File]::WriteAllText($Out, $text.Replace("`r`n", "`n"), $enc)
-if ($relay -ne '' -and $team -ne '') { Write-Output 'Bawaan tim: relay + kode tim tertanam (rahasiakan exe ini).' }
-elseif ($relay -ne '' -or $team -ne '') { Write-Output 'Peringatan: hanya salah satu dari AB_RELAY_URL / AB_TEAM_CODE yang diisi; bawaan tim tidak aktif.' }
-else { Write-Output 'Bawaan tim: kosong (isi relay di Pengaturan > HP dan akun).' }
+if ($relay -ne '' -and $team -ne '') { Write-Output 'Build privat: relay + kode tim tertanam (rahasiakan exe ini, jangan dibagikan di luar tim).' }
+elseif ($relay -ne '' -or $team -ne '') { Write-Output 'Peringatan: hanya salah satu dari AB_RELAY_URL / AB_TEAM_CODE yang diisi; tidak ada yang ditanam.' }
+else { Write-Output 'Build publik: tanpa relay / kode tim (tim menempel kode undangan di aplikasi).' }

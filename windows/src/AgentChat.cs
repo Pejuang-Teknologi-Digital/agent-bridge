@@ -25,7 +25,7 @@ namespace AgentBridge
     // Same mapping as the Go build (desktop/internal/core/chat.go).
     static class AgentChat
     {
-        public const int TailBytes = 256 * 1024, TailFirst = 1024 * 1024, FewItems = 20, MaxItems = 40, TextMax = 4000, ToolMax = 60, CharsMax = 64000;
+        public const int TailBytes = 256 * 1024, TailFirst = 1024 * 1024, FewItems = 20, MaxItems = 40, TextMax = 4000, ToolMax = 60, TaskMax = 80, CharsMax = 64000;
         const string HookLead = "Stop hook feedback:";
 
         static readonly object cacheLock = new object();
@@ -166,12 +166,14 @@ namespace AgentBridge
                 bool hook = text.StartsWith(HookLead, StringComparison.Ordinal) || Json.Str(Json.Obj(o, "hookFeedback"), "event") == "Stop";
                 if (hook)
                 {
-                    text = HookText(text);
+                    text = HookText(StripReminders(text));
                     if (text.Length > 0) items.Add(Item(at, 0, "phone", text, ms));
                     return;
                 }
-                if (Json.True(o, "isMeta") || Skip(text)) return;
-                items.Add(Item(at, 0, "user", text, ms));
+                string shown;
+                string role = UserChat(text, out shown);
+                if (role == null || (role == "user" && Json.True(o, "isMeta"))) return;
+                items.Add(Item(at, 0, role, shown, ms));
                 return;
             }
             var blocks = Json.Arr(msg, "content");
@@ -221,12 +223,128 @@ namespace AgentBridge
             return t.Length > 0 ? t : null;
         }
 
-        // Slash commands, their output, reminders and interruptions are not chat
+        // What a user line shows: role "user"; "tool" for a background task that ended; null when it is
+        // not chat (harness tags, command output, interruptions, images only)
+        public static string UserChat(string text, out string shown)
+        {
+            shown = "";
+            string t = StripReminders(text).Trim();
+            if (t.StartsWith("<task-notification>", StringComparison.Ordinal)) { shown = TaskLine(t); return "tool"; }
+            if (t.StartsWith("<command-", StringComparison.Ordinal))
+            {
+                shown = SlashLine(t);
+                return shown.Length > 0 ? "user" : null;
+            }
+            if (Skip(t)) return null;
+            t = StripImages(t).Trim();
+            if (t.Length == 0) return null;
+            shown = t;
+            return "user";
+        }
+
+        // Command output, reminders, hook blocks and interruptions are not chat
         static bool Skip(string text)
         {
             foreach (var p in new[] { "<command-", "<local-command-", "<system-reminder>", "<bash-", "<user-prompt-submit-hook>", "[Request interrupted", "Caveat: " })
                 if (text.StartsWith(p, StringComparison.Ordinal)) return true;
-            return false;
+            return HarnessTag(text);
+        }
+
+        // Starts with a hyphenated lowercase tag such as <task-notification> or <local-command-stdout>
+        static bool HarnessTag(string t)
+        {
+            if (!t.StartsWith("<", StringComparison.Ordinal)) return false;
+            int end = t.IndexOf('>');
+            if (end < 4) return false;
+            string name = t.Substring(1, end - 1);
+            if (name.StartsWith("-") || name.EndsWith("-") || name.IndexOf('-') < 0) return false;
+            foreach (char c in name) if (!(c >= 'a' && c <= 'z' || c == '-')) return false;
+            return true;
+        }
+
+        // Drops <system-reminder>…</system-reminder> blocks (an unclosed one: to the end)
+        public static string StripReminders(string s)
+        {
+            const string open = "<system-reminder>", close = "</system-reminder>";
+            while (true)
+            {
+                int i = s.IndexOf(open, StringComparison.Ordinal);
+                if (i < 0) return s;
+                int j = s.IndexOf(close, i, StringComparison.Ordinal);
+                if (j < 0) return s.Substring(0, i);
+                s = s.Substring(0, i) + s.Substring(j + close.Length);
+            }
+        }
+
+        // Drops "[Image #3]" and "[Image: source: …]" placeholders (and one space after)
+        public static string StripImages(string s)
+        {
+            var sb = new StringBuilder();
+            while (true)
+            {
+                int i = s.IndexOf("[Image", StringComparison.Ordinal);
+                if (i < 0) { sb.Append(s); return sb.ToString(); }
+                int end = s.IndexOf(']', i);
+                string rest = s.Substring(i + 6);
+                if (end < 0 || !(rest.StartsWith(":", StringComparison.Ordinal) || rest.StartsWith(" #", StringComparison.Ordinal) && AllDigits(s.Substring(i + 8, end - i - 8))))
+                {
+                    sb.Append(s, 0, i + 6);
+                    s = rest;
+                    continue;
+                }
+                sb.Append(s, 0, i);
+                s = s.Substring(end + 1);
+                if (s.StartsWith(" ", StringComparison.Ordinal)) s = s.Substring(1);
+            }
+        }
+
+        static bool AllDigits(string s)
+        {
+            if (s.Length == 0) return false;
+            foreach (char c in s) if (c < '0' || c > '9') return false;
+            return true;
+        }
+
+        // The text inside the first open…close, "" without both
+        static string Between(string s, string open, string close)
+        {
+            int i = s.IndexOf(open, StringComparison.Ordinal);
+            if (i < 0) return "";
+            i += open.Length;
+            int j = s.IndexOf(close, i, StringComparison.Ordinal);
+            return j < 0 ? "" : s.Substring(i, j - i);
+        }
+
+        // "Tugas latar selesai: <summary>" from a <task-notification>
+        static string TaskLine(string t)
+        {
+            string lead = "Tugas latar selesai";
+            switch (Between(t, "<status>", "</status>").Trim())
+            {
+                case "failed": case "error": lead = "Tugas latar gagal"; break;
+                case "killed": case "stopped": case "cancelled": case "canceled": lead = "Tugas latar dihentikan"; break;
+            }
+            string sum = Fmt.OneLine(Between(t, "<summary>", "</summary>"), TaskMax + 1);
+            if (sum.Length > TaskMax) sum = sum.Substring(0, TaskMax) + "…";
+            return sum.Length == 0 ? lead : lead + ": " + sum;
+        }
+
+        // Built-in commands that only change the terminal: not chat
+        static readonly HashSet<string> quietCommands = new HashSet<string> { "clear", "exit", "quit", "model", "config", "status", "cost",
+            "help", "context", "usage", "theme", "vim", "statusline", "doctor", "login", "logout", "resume", "mcp", "permissions", "hooks",
+            "agents", "memory", "ide", "terminal-setup", "privacy-settings", "release-notes", "upgrade", "export", "add-dir", "todos", "bashes", "output-style" };
+
+        // "/review 12" from <command-name>/review</command-name>…<command-args>12</command-args>; "" without a
+        // name or for a built-in one
+        static string SlashLine(string t)
+        {
+            string name = Between(t, "<command-name>", "</command-name>").Trim();
+            if (name.StartsWith("/", StringComparison.Ordinal)) name = name.Substring(1);
+            name = Fmt.OneLine(name, 60);
+            if (name.Length == 0 || quietCommands.Contains(name)) return "";
+            string args = Fmt.OneLine(Between(t, "<command-args>", "</command-args>"), ToolMax + 1);
+            if (args.Length > ToolMax) args = args.Substring(0, ToolMax) + "…";
+            return args.Length == 0 ? "/" + name : "/" + name + " " + args;
         }
 
         // "Stop hook feedback:\n[curl …]: text" (older) or "Stop hook feedback:\ntext"

@@ -37,3 +37,21 @@ func TestSettingsAndSecrets(t *testing.T) {
 		t.Fatal("delete")
 	}
 }
+
+func TestReplyOnDefault(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("AGENT_BRIDGE_HOME", dir)
+	if s := Load(); !s.ReplyOn || s.ReplyWait != 600 {
+		t.Fatalf("new install: %+v", s)
+	}
+	// Older config without the key: on
+	os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{"hookPort":4000}`), 0o600)
+	if s := Load(); !s.ReplyOn || s.HookPort != 4000 {
+		t.Fatalf("missing key: %+v", s)
+	}
+	// Turned off by hand: stays off
+	os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{"replyOn":false}`), 0o600)
+	if Load().ReplyOn {
+		t.Fatal("explicit false must stay false")
+	}
+}

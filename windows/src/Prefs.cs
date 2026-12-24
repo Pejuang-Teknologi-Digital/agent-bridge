@@ -45,6 +45,8 @@ namespace AgentBridge
         // For the harness layout checks
         public Control Content { get { return content; } }
         public IList<Control> Column { get { return column; } }
+        public Control Side { get { return side; } }
+        public RectangleF SiteLink { get { return side.SiteRect(); } }
 
         public Prefs(Bridge bridge, string first, Action repaint, Action relabel)
         {
@@ -110,6 +112,9 @@ namespace AgentBridge
         {
             if (Array.IndexOf(Pages, id) < 0) return;
             if (id != page) pairing = false;
+            // Moving through the pages hides a shown invite code again
+            showInvite = false;
+            joinNote = null;
             page = id;
             side.Select(id);
             var v = animate ? KitVeil.Begin(content, veil) : null;
@@ -353,9 +358,59 @@ namespace AgentBridge
             return who + " · " + (link.Online ? Lang.T("HP tersambung") : Lang.T("HP terputus"));
         }
 
+        // Invite code rows: the join result, and the code made here (both last until the page closes)
+        string joinNote;
+        bool joinFailed, showInvite;
+
+        // For the harness: the "Buat kode undangan" result as if clicked
+        public void ShowInvite() { showInvite = true; Fill(page); }
+
+        void InviteRows()
+        {
+            // Join: one paste fills the relay address and team code below
+            var paste = Field(false, "ab1-…", "");
+            paste.Box.MaxLength = 8192;
+            Action join = () =>
+            {
+                string err = br.JoinInvite(paste.Box.Text);
+                joinFailed = err != null;
+                joinNote = err ?? (br.C.TeamName.Length > 0 ? Lang.F("Tergabung ke tim {0} · ", br.C.TeamName) : Lang.T("Tergabung · ")) + br.RelayStatus;
+                showInvite = false;
+                BeginInvoke((Action)(() => Fill(page)));
+            };
+            paste.Submit = join;
+            var joinRow = Row(Lang.T("Gabung tim"), joinNote ?? Lang.T("Relay dan kode tim terisi sendiri"), Button(Lang.T("Gabung"), true, join), '\0');
+            if (joinNote != null) joinRow.DetailColor = joinFailed ? KitInk.Negative : KitInk.Positive;
+            Group(Row(Lang.T("Kode undangan tim"), Lang.T("Dari admin tim, diawali ab1-"), paste, '\uE716'), joinRow);
+        }
+
+        void InviteMade()
+        {
+            string code = br.InviteCode();
+            if (code == null) return;
+            if (!showInvite)
+            {
+                Group(Row(Lang.T("Undang anggota tim"), Lang.T("Satu kode berisi alamat relay dan kode tim"), Button(Lang.T("Buat kode undangan"), false, () => { showInvite = true; Fill(page); }), Ink.IcoLock));
+                return;
+            }
+            var shown = Field(false, "", code);
+            shown.Box.ReadOnly = true;
+            shown.Box.MaxLength = 8192;
+            KitRow copyRow = null;
+            copyRow = Row(Lang.T("Salin lalu kirim ke anggota tim"), Lang.T("Siapa pun yang punya kode ini bisa memakai relay tim. Bagikan hanya ke anggota tim."), Button(Lang.T("Salin"), true, () =>
+            {
+                try { Clipboard.SetText(code); copyRow.Title = Lang.T("Tersalin"); }
+                catch (Exception ex) { Log.Write("clipboard: " + ex.Message); }
+                copyRow.Invalidate();
+            }), '\0');
+            copyRow.DetailColor = KitInk.Negative;
+            Group(Row(Lang.T("Kode undangan"), "", shown, Ink.IcoLock), copyRow);
+        }
+
         void RelayRows()
         {
             Caption(Lang.T("Koneksi"));
+            InviteRows();
             bool guard = false;
             var relay = Switch(br.C.RelayOn, null);
             var url = Field(false, PhoneRelay.Example, br.C.RelayUrl);
@@ -376,11 +431,12 @@ namespace AgentBridge
             team.Submit = save;
             state = Row(Lang.T("Status relay"), br.RelayStatus, Button(Lang.T("Simpan"), true, save), '\0');
             Group(
-                Row(Lang.T("Sambung dari mana saja (relay)"), Baked.Has ? Lang.T("Relay & kode tim bawaan build ini") : Lang.T("HP tersambung lewat internet, tidak cuma Wi-Fi"), relay, Ink.IcoGlobe),
+                Row(Lang.T("Sambung dari mana saja (relay)"), Lang.T("HP tersambung lewat internet, tidak cuma Wi-Fi"), relay, Ink.IcoGlobe),
                 Row(Lang.T("Alamat relay"), "", url, '\0'),
                 Row(Lang.T("Kode tim"), "", team, '\0'),
                 state,
                 Row(Lang.T("Juga lewat Wi-Fi yang sama"), Lang.T("Lebih cepat saat HP dan PC satu jaringan"), Switch(br.C.LanOn, br.SetLan), Ink.IcoWifi));
+            InviteMade();
             tick += () =>
             {
                 if (DateTime.UtcNow < holdUntil) return;
@@ -764,23 +820,43 @@ namespace AgentBridge
             protected override void OnMouseMove(MouseEventArgs e)
             {
                 base.OnMouseMove(e);
+                bool site = SiteRect().Contains(e.Location);
+                if (site != siteHot) { siteHot = site; Invalidate(); }
                 int i = At(e.Location);
+                Cursor = i >= 0 || site ? Cursors.Hand : Cursors.Default;
                 if (i == hot) return;
                 if (i >= 0) hoverFade.Value = 0;
                 hot = i;
                 hoverFade.Target = i >= 0 ? 1 : 0;
-                Cursor = i >= 0 ? Cursors.Hand : Cursors.Default;
                 KitMotion.Run(step);
             }
 
-            protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hot = -1; hoverFade.Target = 0; KitMotion.Run(step); }
+            protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hot = -1; siteHot = false; hoverFade.Target = 0; KitMotion.Run(step); }
 
             protected override void OnMouseDown(MouseEventArgs e)
             {
                 KitInk.ByMouse = true;
                 base.OnMouseDown(e);
+                if (e.Button == MouseButtons.Left && SiteRect().Contains(e.Location)) { OpenSite(); return; }
                 int i = At(e.Location);
                 if (i >= 0) Pick(i);
+            }
+
+            // Maintainer's site, under the version line
+            public const string SiteUrl = "https://pejuangteknologi.id/", SiteText = "pejuangteknologi.id";
+            bool siteHot;
+
+            public RectangleF SiteRect()
+            {
+                float s = S, foot = Height - 58 * s;
+                int tw = TextRenderer.MeasureText(SiteText, Ink.Text(11 * s), Size.Empty, TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width;
+                return new RectangleF(20 * s, foot + 28 * s, Math.Min(tw + 4 * s, Width - 40 * s), 16 * s);
+            }
+
+            static void OpenSite()
+            {
+                try { System.Diagnostics.Process.Start(SiteUrl); }
+                catch (Exception ex) { Log.Write("site: " + ex.Message); }
             }
 
             void Pick(int i)
@@ -840,6 +916,10 @@ namespace AgentBridge
                 float foot = Height - 58 * s;
                 using (var pen = new Pen(KitInk.Line, 1f)) g.DrawLine(pen, 20 * s, foot, Width - 20 * s, foot);
                 KitInk.Draw(g, App.Name + " " + App.Version, Ink.Text(12 * s), KitInk.Sub, new RectangleF(20 * s, foot + 8 * s, Width - 40 * s, 18 * s), ContentAlignment.MiddleLeft);
+                var site = SiteRect();
+                KitInk.Draw(g, SiteText, Ink.Text(11 * s), siteHot ? KitInk.Text : KitInk.Sub, new RectangleF(site.X, site.Y, Width - 40 * s, site.Height), ContentAlignment.MiddleLeft);
+                if (siteHot)
+                    using (var pen = new Pen(KitInk.Sub, 1f)) g.DrawLine(pen, site.X, site.Bottom - 1.5f * s, site.Right - 4 * s, site.Bottom - 1.5f * s);
             }
         }
     }

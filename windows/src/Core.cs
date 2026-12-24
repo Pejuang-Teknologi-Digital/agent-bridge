@@ -415,6 +415,9 @@ namespace AgentBridge
                     if (ev.Name == "PostToolUse") Tally(s, tool, input);
                     else if (tool == "Bash" || tool == "PowerShell") s.TurnFailed++;
                     SettleApprovals(s.Id, tool, Tools.Describe(tool, input));
+                    // Queued phone commands went in mid-turn (additionalContext)
+                    if (!string.IsNullOrEmpty(ev.Delivered))
+                        Say("delivered", string.Format(Lang.T("Perintah dari HP ke {0}"), s.Project), Fmt.Visible(Fmt.OneLine(ev.Delivered, 120)), s);
                     if (s.State == AgentState.Waiting)
                     {
                         s.State = AgentState.Working;
@@ -905,6 +908,23 @@ namespace AgentBridge
             return text;
         }
 
+        // Hub thread, at a Claude PostToolUse: every live command at once (marked sent), joined by a
+        // blank line, for additionalContext mid-turn; null when none. Stop stays the fallback.
+        public string TakeAllQueued(string sessionId)
+        {
+            string text = null;
+            Locked(delegate
+            {
+                AgentSession s;
+                if (sessionId == null || !sessions.TryGetValue(sessionId, out s) || !QueueOn() || !s.TakesCommands) return;
+                Prune(s);
+                var parts = new List<string>();
+                foreach (var q in s.Queue.FindAll(x => !x.Sent)) { MarkSent(s, q.Text, q); parts.Add(q.Text); }
+                if (parts.Count > 0) text = string.Join("\n\n", parts.ToArray());
+            });
+            return text;
+        }
+
         // Phone {chat:{session, after}} (protocol 5): the session's conversation from its Claude Code
         // transcript, read-only. Off, unknown, not Claude, or no local transcript: no items.
         public Func<bool> ChatOn = () => true;
@@ -927,6 +947,16 @@ namespace AgentBridge
             o["more"] = more;
             if (reset) o["reset"] = true;
             return o;
+        }
+
+        // Island: when the session's Stop waits for the phone, until when; MinValue when it does not
+        public DateTime HeldUntil(string sessionId)
+        {
+            lock (Sync)
+            {
+                var d = finished.Find(x => x.SessionId == sessionId && x.Holding);
+                return d != null && d.Hold.UntilUtc > DateTime.UtcNow ? d.Hold.UntilUtc : DateTime.MinValue;
+            }
         }
 
         public void HoldOver(StopHold h)

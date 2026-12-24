@@ -63,6 +63,16 @@ namespace AgentBridge
             return Json.Encode(new Dictionary<string, object> { { "decision", "block" }, { "reason", reply } });
         }
 
+        // Claude PostToolUse: phone commands go into the model's context mid-turn
+        public const string MidTurnLead = "Pesan dari HP pengguna (dikirim saat kamu bekerja), perlakukan seperti pesan pengguna:\n";
+
+        public static string MidTurn(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return "";
+            var hso = new Dictionary<string, object> { { "hookEventName", "PostToolUse" }, { "additionalContext", MidTurnLead + text } };
+            return Json.Encode(new Dictionary<string, object> { { "hookSpecificOutput", hso } });
+        }
+
         // Keeps lines, no hidden characters, capped
         public static string Clean(string s)
         {

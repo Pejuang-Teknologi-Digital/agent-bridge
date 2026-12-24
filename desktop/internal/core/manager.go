@@ -76,6 +76,7 @@ func (m *Manager) Attach(h *Hub) {
 	h.OnExpired = m.DropApproval
 	h.OnHoldEnded = m.HoldOver
 	h.TakeQueued = m.TakeQueued
+	h.TakeAllQueued = m.TakeAllQueued
 }
 
 func (m *Manager) changed() {
@@ -808,6 +809,35 @@ func (m *Manager) TakeQueued(session string) string {
 		}
 	}
 	return ""
+}
+
+// TakeAllQueued hands over every live command for a session at a Claude PostToolUse (mid-turn,
+// additionalContext), joined by a blank line; marked sent and published like TakeQueued.
+func (m *Manager) TakeAllQueued(session string) string {
+	m.mu.Lock()
+	var parts []string
+	defer func() {
+		if len(parts) > 0 {
+			m.publish()
+		}
+		m.mu.Unlock()
+		if len(parts) > 0 {
+			m.changed()
+		}
+	}()
+	s, ok := m.sessions[session]
+	if !ok || !m.QueueOn() || s.Agent != "claude" {
+		return ""
+	}
+	m.pruneQueue(s)
+	for i := range s.Queue {
+		if !s.Queue[i].IsSent() {
+			s.Queue[i].Sent = m.now()
+			parts = append(parts, s.Queue[i].Text)
+		}
+	}
+	m.pruneQueue(s)
+	return strings.Join(parts, "\n\n")
 }
 
 // Chat: /phone/decide {chat:{session, after}} (protocol 5). The session's conversation from its

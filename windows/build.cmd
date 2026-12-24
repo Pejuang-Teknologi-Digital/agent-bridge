@@ -2,7 +2,7 @@
 rem Builds AgentBridge.exe with the C# compiler bundled in Windows (.NET Framework 4.8)
 rem   build.cmd [output.exe]      default: build\AgentBridge.exe
 rem   build.cmd --defaults-only   only writes src\BuildDefaults.cs
-rem Team defaults: set AB_RELAY_URL and AB_TEAM_CODE before building (CI secrets); never printed.
+rem Optional private team build: set AB_RELAY_URL and AB_TEAM_CODE first (never printed). Public builds leave them empty.
 setlocal
 set FW=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319
 set ROOT=%~dp0

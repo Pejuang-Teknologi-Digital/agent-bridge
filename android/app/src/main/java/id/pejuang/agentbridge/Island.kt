@@ -56,7 +56,7 @@ import kotlin.math.min
 // Hidden on the lock screen, where the notification takes over. Throws when Android refuses the window.
 class Island(service: Context, private val pc: Pc) : Host {
     private enum class Kind { Hidden, Compact, Panel }
-    private enum class Drag { None, Open, Close, Move, Spent }
+    private enum class Drag { None, Open, Close, Move, Page, Spent }
     private enum class Hide { None, Fullscreen, Locked }
 
     // One shape the island can rest in
@@ -444,6 +444,9 @@ class Island(service: Context, private val pc: Pc) : Host {
     // Animations off in system settings
     private fun still() = !ValueAnimator.areAnimatorsEnabled()
 
+    // No motion wanted: pages switch at once
+    private fun calm() = minimal || still()
+
     // Room left by bars, cutouts, and margins
     private val widest get() = min(scr.panelRight() - scr.panelLeft(), when {
         scr.big -> ui.dp(BIG_WIDE_DP)
@@ -646,6 +649,8 @@ class Island(service: Context, private val pc: Pc) : Host {
         }
         for (s in shaped) moving = s.step(dt) or moving
         for (s in extras) moving = s.step(dt) or moving
+        // The panel's pages settle after a swipe
+        moving = panel.step(dt) or moving
         if (contentA.value <= 0.05f && contentA.target == 0f && shownKey != wantedKey) {
             take()
             if (kind == Kind.Hidden) contentA.snap(0f)
@@ -872,6 +877,7 @@ class Island(service: Context, private val pc: Pc) : Host {
     // Screen off: no lift will come
     private fun let() {
         main.removeCallbacks(longPress)
+        if (drag == Drag.Page) panel.halt()
         pressed = false
         drag = Drag.None
         dragged = null
@@ -970,19 +976,45 @@ class Island(service: Context, private val pc: Pc) : Host {
                 // The idle pill follows the finger; a working pill after a long press
                 kind == Kind.Hidden || (movable && kind == Kind.Compact) -> startMove()
                 abs(dy) > abs(dx) -> if (dy > 0) startOpen() else startClose()
+                // Sideways on the agent panel: tabs, or back from a session
+                kind == Kind.Panel && opened === panel && primary === panel -> { panel.grab(); Drag.Page }
                 else -> Drag.Spent
             }
             // Start from here, without a jump
             if (drag == Drag.Open || drag == Drag.Close) downY = y
             if (drag == Drag.Move) { downX = x; downY = y }
+            if (drag == Drag.Page) downX = x
             return
         }
         when (drag) {
             Drag.Open -> follow(dy)
             Drag.Close -> follow(-dy)
             Drag.Move -> moveTo(dx, dy)
+            Drag.Page -> turn(dx)
             else -> Unit
         }
+    }
+
+    // The page follows the finger one to one; the body grows toward the neighbour's height
+    private fun turn(dx: Float) {
+        val instant = calm()
+        panel.swipe(dx, instant)
+        if (!instant) {
+            aim(Kind.Panel, panel, goal)
+            layout.set(goal.box)
+            b.snap(goal.box.bottom)
+            if (b.value + ui.s8 > lp.y + lp.height) {
+                box.set(goal.box)
+                box.union(l.value, t.value, r.value, b.value)
+                place(box, true)
+            }
+        }
+        view.invalidate()
+    }
+
+    private fun pageTick() {
+        if (locked) return
+        view.performHapticFeedback(if (Build.VERSION.SDK_INT >= 34) HapticFeedbackConstants.SEGMENT_TICK else HapticFeedbackConstants.CLOCK_TICK)
     }
 
     private fun lift(e: MotionEvent, done: Boolean) {
@@ -993,6 +1025,7 @@ class Island(service: Context, private val pc: Pc) : Host {
         track(e)
         val v = speed
         v?.computeCurrentVelocity(1000, ui.dp(4000f))
+        val vx = v?.xVelocity ?: 0f
         val vy = v?.yVelocity ?: 0f
         v?.recycle()
         speed = null
@@ -1000,6 +1033,12 @@ class Island(service: Context, private val pc: Pc) : Host {
             Drag.Open -> drop(done && (pull > OPEN_AT || vy > ui.dp(FLING_DP)) && vy > -ui.dp(FLING_DP), vy)
             Drag.Close -> drop(done && (pull > OPEN_AT || -vy > ui.dp(FLING_DP)) && -vy > -ui.dp(FLING_DP), -vy)
             Drag.Move -> endMove()
+            Drag.Page -> {
+                drag = Drag.None
+                if (panel.letGo(e.rawX - downX, if (done) vx else 0f, done, calm())) pageTick()
+                refresh()
+                kick()
+            }
             Drag.Spent -> { drag = Drag.None; refresh() }
             Drag.None -> if (done && !acted) tap(e.rawX, e.rawY)
         }

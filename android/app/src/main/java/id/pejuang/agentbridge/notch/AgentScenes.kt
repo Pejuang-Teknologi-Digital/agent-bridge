@@ -370,13 +370,15 @@ class WorkScene(host: Host, private val pc: Pc) : Scene(host) {
         val first = busy.first()
         text = first.project.ifEmpty { first.agent } + if (busy.size > 1) " +${busy.size - 1}" else ""
         pct = first.ctx?.pct ?: -1
-        side = listOf(shortModel(first.model).substringBefore(' '), if (pct >= 0) "$pct%" else "").filter { it.isNotEmpty() }.joinToString(" ")
+        // Weekly plan use first when known, then context, each labelled so they are not mixed up
+        val week = pc.quota?.sevenDay?.pct ?: -1
+        side = listOf(shortModel(first.model).substringBefore(' '), if (week >= 0) "7h $week%" else "", if (pct >= 0) "ctx $pct%" else "").filter { it.isNotEmpty() }.joinToString(" · ")
         return true
     }
 
     // Spinner and project on the left, model and context on the right
     private fun leftNeed() = ui.dp(20f) + ui.dp(6f) + min(ui.wide(text, ui.compact), ui.dp(MAX_TEXT_DP)) + ui.dp(SIDE_DP)
-    private fun rightNeed() = if (side.isEmpty()) 0f else min(ui.wide(side, ui.compact), ui.dp(64f)) + (if (pct >= 0) ui.dp(18f) else 0f) + ui.dp(SIDE_DP)
+    private fun rightNeed() = if (side.isEmpty()) 0f else min(ui.wide(side, ui.compact), ui.dp(120f)) + (if (pct >= 0) ui.dp(18f) else 0f) + ui.dp(SIDE_DP)
 
     override fun live(): Boolean {
         if (!load()) { snoozed = ""; return false }

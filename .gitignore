@@ -3,3 +3,5 @@ dist/
 *.exe
 desktop/agent-bridge
 relay/node_modules/
+relay/.env
+.env

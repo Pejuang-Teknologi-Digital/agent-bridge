@@ -1,245 +1,250 @@
-# agent-bridge
+# Agent Bridge
 
-Aplikasi kecil di tray (Windows) / menu bar (macOS) untuk tim PT Pejuang Teknologi Digital.
-Tugasnya satu: **menyambungkan agen coding ke HP**. Saat agen minta izin, bertanya
-(`AskUserQuestion`), atau minta persetujuan rencana (`ExitPlanMode`), kartunya muncul di HP dan
-jawaban dari HP dikirim balik ke agen. Kalau HP tidak menjawab, agen kembali ke prompt terminal
-seperti biasa.
+Dikembangkan oleh PT Pejuang Teknologi Digital — https://pejuangteknologi.id/
 
-Agen yang didukung:
+Jembatan ringan antara **agen coding** di komputer dan **HP**-mu. Saat agen minta izin, bertanya
+(`AskUserQuestion`), atau minta persetujuan rencana (`ExitPlanMode`), kartunya muncul di HP (dan di
+island Windows); jawabanmu dikirim balik ke agen. Kalau HP tidak menjawab, agen kembali ke prompt
+terminal seperti biasa. Dari HP kamu juga bisa membaca percakapan sesi, membalas agen yang selesai,
+dan mengantrekan perintah berikutnya.
+
+Diadaptasi dari [Tepi](https://github.com/odlaver/tepi) (MIT, © R. Revaldo Vabiansyah): protokol HP,
+relay, dan aturan hook diporting dari sana, hanya bagian agen. Lihat `LICENSE` dan `NOTICE`.
 
 | Agen | Yang bisa dari HP | Berkas yang diubah saat **Hubungkan** |
 |---|---|---|
-| Claude Code | izin, pertanyaan, rencana, kabar selesai, balas agen yang selesai (opsional) | `settings.json` di `~/.claude` dan `~/.claude-*` |
+| Claude Code | izin, pertanyaan, rencana, kabar selesai, balas agen yang selesai, antrean perintah, percakapan, pemakaian token/kuota | `settings.json` di `~/.claude` dan `~/.claude-*` |
 | Codex CLI | izin, kabar selesai | `~/.codex/hooks.json` (atau `$CODEX_HOME`). Setelah dihubungkan, buka `/hooks` di Codex sekali untuk mempercayai hook-nya. |
 | Gemini CLI | pantau sesi dan kabar selesai (Gemini tidak punya event izin yang bisa dijawab) | `~/.gemini/settings.json` |
 | Claude Code / Codex di WSL | sama seperti di atas | `~/.claude/settings.json`, `~/.codex/hooks.json` di distro |
 | Claude Code / Codex lewat SSH | sama seperti di atas | digabung manual dari skrip yang dibuat aplikasi |
 
-Tidak ada fitur lain: tanpa dock, media, berkas, atau notifikasi HP. Di Windows ada island kecil
-khusus agen (lihat *Windows (island)*); di macOS hanya menu bar.
+Bagian-bagiannya:
 
-Turunan dari [Tepi](https://github.com/odlaver/tepi) (MIT, © R. Revaldo Vabiansyah): protokol HP,
-relay, dan aturan hook diporting dari sana. Lihat `LICENSE` dan `NOTICE`.
+- `windows/` — **AgentBridge.exe**, aplikasi utama Windows: island kecil di tengah atas layar + ikon tray.
+- `desktop/` — aplikasi Go: menu bar macOS (dan alternatif tray untuk Windows).
+- `android/` — aplikasi HP **Agent Bridge** (Android 8+).
+- `relay/` — relay tim opsional (Node) supaya HP tersambung dari mana saja. Panduan: [`relay/README.md`](relay/README.md).
+- `docs/protocol.md` — protokol HP, relay, kode undangan, dan hook.
 
-## Pasang (3 langkah)
+## Pasang
 
-Build tim (dari Releases repo privat) sudah berisi alamat relay dan kode tim. Tidak ada yang perlu diisi.
+Unduh dari halaman **Releases** repo ini. Build publik tidak berisi alamat relay atau kode tim apa pun:
+tanpa relay, HP dan komputer cukup satu Wi-Fi; dengan relay tim, tempel **kode undangan** sekali
+(lihat *Gabung tim*).
+
+### Windows (island) — disarankan
+
+Satu berkas `AgentBridge.exe`, tanpa installer, butuh .NET Framework 4.8 (sudah ada di Windows 10/11).
+
+1. Unduh `AgentBridge.exe`, jalankan. SmartScreen bisa memperingatkan karena exe belum
+   ditandatangani: **More info › Run anyway**. Saat pertama jalan exe menyalin dirinya ke
+   `%LOCALAPPDATA%\Programs\AgentBridge\`, menambah pintasan di Start menu, lalu jalan dari sana
+   (lokasi tetap untuk hook agen dan autostart). Taruh berkas `portable.txt` di sebelah exe kalau tidak mau.
+2. Island membuka panduan singkat: **Tempel kode undangan tim** (atau **Lewati (Wi-Fi saja)**), lalu QR
+   untuk HP, lalu **Hubungkan semua** agen yang ditemukan. Selesai.
+
+Island tetap kecil di tengah atas; klik untuk melihat sesi agen dan antrean. Tray › **Pengaturan**
+berisi tiga halaman: **HP dan akun**, **Agen coding**, **Notifikasi**.
 
 ### macOS
 
-> Belum ada build Mac di Actions? Bangun langsung di Mac tim: pasang Go dan `xcode-select --install`, lalu
-> `cd desktop && ./build-mac.sh` (minta alamat relay dan kode tim, hasilnya di `desktop/dist/`). Kode tim ikut
-> tertanam: jangan bagikan hasilnya ke luar tim.
-
 1. Unduh `agent-bridge-macos-universal.dmg` (Apple Silicon dan Intel), buka, seret **AgentBridge** ke
    **Applications**, lalu Eject disk image-nya.
-2. Buka AgentBridge dari Applications. Aplikasi belum ditandatangani Apple (hanya tanda tangan ad-hoc),
-   jadi pertama kali: **klik kanan › Buka › Buka**. Kalau macOS menolak, buka **Pengaturan Sistem ›
-   Privasi & Keamanan**, klik **Tetap Buka**, masukkan kata sandi. Cukup sekali. (Alternatif Terminal:
+2. Aplikasi belum dinotarisasi Apple (hanya tanda tangan ad-hoc), jadi pertama kali buka dari
+   Applications dengan **klik kanan › Buka › Buka**. Kalau macOS tetap menolak: **Pengaturan Sistem ›
+   Privasi & Keamanan › Tetap Buka**, masukkan kata sandi. Cukup sekali. (Alternatif Terminal:
    `xattr -dr com.apple.quarantine /Applications/AgentBridge.app`.) Petunjuk yang sama ada di
    `CARA BUKA.txt` di dalam disk image.
-3. Browser membuka halaman **Mulai** dengan QR. Pindai dari aplikasi HP, lalu klik **Hubungkan semua**.
+3. Browser membuka halaman **Mulai**: tempel kode undangan tim (atau **Lewati (Wi-Fi saja)**), pindai
+   QR dari HP, lalu **Hubungkan semua**.
 
-Selesai. Ikon ada di menu bar (tidak di Dock). Kalau dibuka langsung dari disk image atau Downloads,
-halaman meminta pindah ke Applications dulu (hook agen menyimpan lokasi aplikasi).
+Ikon ada di menu bar (tidak di Dock). Kalau dibuka langsung dari disk image atau Downloads, halaman
+meminta pindah ke Applications dulu (hook agen menyimpan lokasi aplikasi).
 
-### Windows (island)
+### Windows (build Go, alternatif)
 
-Di Windows aplikasinya **AgentBridge.exe** (folder `windows/`): island kecil di tengah atas layar
-ala Tepi, hanya bagian agen. Satu berkas exe, tanpa installer, butuh .NET Framework 4.8 (sudah ada
-di Windows 10/11).
+Kalau tidak ingin island: build Go memakai ikon tray dan halaman pengaturan di jendela Edge/Chrome.
+Zip `agent-bridge-windows-go-amd64.zip` / `-arm64.zip` ada di artefak GitHub Actions (tidak di Release),
+atau bangun sendiri (lihat *Build dari sumber*). Exe ini dan island memakai folder data, `config.json`,
+mutex, dan penanda hook yang sama, jadi bisa saling ganti; hanya satu yang jalan.
 
-1. Unduh `AgentBridge.exe` dari Releases, jalankan. SmartScreen bisa memperingatkan karena exe
-   belum ditandatangani: **More info › Run anyway**. Saat pertama jalan exe menyalin dirinya ke
-   `%LOCALAPPDATA%\Programs\AgentBridge\`, menambah pintasan di Start menu, lalu jalan dari sana
-   (lokasi tetap untuk hook agen dan autostart). Taruh `portable.txt` di sebelah exe kalau tidak mau.
-2. Island langsung menampilkan QR: **Pindai dengan app Agent Bridge di HP**.
-3. Setelah HP tersambung, island menampilkan agen yang ditemukan (Claude Code, Codex, Gemini).
-   Klik **Hubungkan semua** (berkas agen dicadangkan dulu). Selesai.
+## Gabung tim (kode undangan)
 
-- Kartu izin muncul di island dan di HP: **Izinkan**, **Tolak**, **Selalu** (sesi ini), **Sejenis
-  10 mnt**, **Terminal**. Pertanyaan (`AskUserQuestion`) dan rencana (`ExitPlanMode`) juga bisa
-  dijawab di island. Klik island untuk melihat sesi agen dan antrean perintah dari HP (× membatalkan).
-- Menyala sendiri setelah restart (`HKCU\...\Run\AgentBridge`, bawaan nyala) dan langsung diam di
-  island + tray, tanpa membuka jendela. Relay tersambung ulang sendiri setelah tidur/bangun atau
-  ganti jaringan.
-- Tray › **Pasangkan HP** mengulang langkah 2–3. Tray › **Pengaturan**: agen (Hubungkan/Lepas,
-  WSL, skrip SSH), HP, dan **Lanjutan** (relay, kode tim, Wi-Fi yang sama, balas dari HP, antrean,
-  mulai bersama Windows, bahasa, tema).
-- Exe ini dan build Go Windows memakai folder data, `config.json`, mutex, dan penanda hook yang sama
-  (`X-Bridge-Token`, `--ab-relay`), jadi bisa saling ganti; hanya satu yang jalan. Tepi asli boleh
-  jalan bersamaan (nama, folder `%APPDATA%\Tepi`, port, dan hook-nya berbeda), tapi jangan
-  hubungkan keduanya ke agen yang sama.
-- Build Go untuk Windows (`agent-bridge-windows-go-*.zip`) sekarang sekunder: hanya artefak Actions,
-  tidak masuk Release.
+Relay tim membuat HP bisa menjangkau komputer dari mana saja (data seluler, Wi-Fi lain). Admin tim
+menjalankan relay ([`relay/README.md`](relay/README.md)) lalu membagikan **satu kode undangan**
+`ab1-…` yang berisi alamat relay dan kode tim.
 
-### Setelah itu
+- **Pertama kali**: tempel di langkah pertama island / halaman **Mulai**, klik **Gabung**.
+- **Kapan saja**: **Pengaturan › HP dan akun › Kode undangan tim**, tempel, **Gabung** (atau Enter).
+  Kode boleh ditempel bersama kalimat di sekitarnya (mis. pesan chat utuh). Kolom manual **Alamat
+  relay** dan **Kode tim** tetap ada di bawahnya.
+- **Lewat skrip** (aplikasi sedang tidak berjalan): `AgentBridge.exe --join ab1-…` (island) atau
+  `agent-bridge join ab1-…` (build Go; di macOS
+  `/Applications/AgentBridge.app/Contents/MacOS/agent-bridge join ab1-…`). Mencetak hasil, exit 0/1.
+  Di PowerShell tambahkan `| Write-Output` supaya menunggu dan menampilkan hasilnya.
+- **Membuat kode** (admin, atau anggota yang ingin mengundang): setelah relay dan kode tim terisi,
+  **HP dan akun › Koneksi › Buat kode undangan › Salin**.
 
-- **Menyala sendiri**: saat pertama jalan aplikasi mendaftar *mulai saat login* (macOS: LaunchAgent
-  `~/Library/LaunchAgents/id.pejuangteknologi.agentbridge.plist` dengan `RunAtLoad` dan `KeepAlive`
-  saat crash; Windows: `HKCU\...\Run`). Setelah komputer dinyalakan ulang aplikasi jalan diam di menu
-  bar/tray tanpa membuka jendela. Matikan lewat menu › **Mulai saat login**. **Keluar** dari menu
-  tidak membuat aplikasi dinyalakan lagi sampai login berikutnya.
-- **Tidur/bangun dan ganti jaringan**: sambungan relay dibuka ulang otomatis begitu komputer bangun
-  atau alamat jaringan berubah; kalau gagal, dicoba lagi dengan jeda 2 detik naik sampai 60 detik.
-- HP yang sudah dipasangkan tidak perlu dipasangkan lagi setelah restart.
-- Kalau aplikasi dipindah folder setelah agen dihubungkan: **Lanjutan › Agen**, **Lepas** lalu
-  **Hubungkan** lagi (hook Codex/Gemini menyimpan lokasi aplikasi).
+Setelah bergabung, relay menyala dan aplikasi **tidak** membuka port Wi-Fi (tidak ada dialog firewall),
+kecuali kamu sendiri menyalakan **Juga lewat Wi-Fi yang sama**. Pasangkan HP sesudah bergabung supaya
+alamat relay ikut di QR.
 
-Build tanpa kode tim (build lokal, PR): halaman **Lanjutan › Koneksi** meminta alamat relay dan kode
-tim, atau pakai **Juga lewat Wi-Fi yang sama** saja.
+> Kode undangan adalah rahasia: siapa pun yang memegangnya bisa memakai relay tim. Bagikan hanya ke
+> anggota tim lewat jalur pribadi. Kalau bocor, admin mengganti kode tim di relay lalu membagikan kode
+> undangan baru.
 
 ## Memasangkan HP
 
-- Selama belum ada HP, halaman **Mulai** langsung menampilkan QR (kode 12 karakter di bawahnya untuk
-  diketik). Kode berlaku 5 menit lalu diganti otomatis; hangus setelah 5 kali salah.
-- Pasangkan ulang atau **Lupakan** HP: menu › **Pasangkan HP**, atau **Lanjutan › HP**.
-- Build tim memakai **relay saja**: laptop tidak membuka port di jaringan (tidak ada dialog firewall)
-  dan QR hanya berisi kode + alamat relay. **Lanjutan › Koneksi › Juga lewat Wi-Fi yang sama**
-  membuka port LAN (sistem bisa minta izin firewall / Local Network sekali); pasangkan ulang HP
-  sesudahnya supaya alamat Wi-Fi ikut di QR. Build tanpa kode tim memakai Wi-Fi secara bawaan.
+1. Unduh `agent-bridge-<versi>.apk` dari Releases (atau artefak `agent-bridge-apk` di Actions) dan pasang.
+   APK tidak dari Play Store, jadi Android meminta izin **Instal aplikasi tidak dikenal** untuk browser /
+   pengelola berkas. **Play Protect** bisa memperingatkan aplikasi yang belum dikenalnya: pilih
+   **Detail lainnya › Tetap instal**. Alternatif dari komputer: `adb install agent-bridge-<versi>.apk`.
+2. Buka aplikasinya: tiga izin diminta satu per satu (notifikasi, tampil di atas aplikasi lain, jalan di
+   latar), masing-masing boleh **Lewati**. Lalu pemindai terbuka: pindai QR di komputer.
+3. Muncul **Tersambung ✓**. Selesai.
 
-Halaman itu hanya ada di `127.0.0.1` dan butuh kunci acak di URL yang dibuat setiap kali aplikasi jalan.
-
-## Aplikasi HP (Android)
-
-**Agent Bridge** (`id.pejuang.agentbridge`, folder `android/`, turunan Tepi Android, MIT).
-
-1. Unduh `agent-bridge-<versi>.apk` dari Releases (atau artifact `agent-bridge-apk` di Actions) dan
-   pasang. Android 8 ke atas.
-2. Buka: aplikasi minta tiga izin satu per satu (notifikasi, tampil di atas aplikasi lain, jalan di
-   latar), masing-masing boleh **Lewati**. Lalu kamera pemindai langsung terbuka: pindai QR di laptop.
-3. Muncul **Tersambung ✓**. Selesai. Kartu muncul di atas layar saat agen bertanya; saat HP terkunci,
-   lewat notifikasi.
-
-- Izinkan, rencana, balasan, dan perintah selalu minta sidik jari / PIN dulu. Tolak tidak.
-- Sesi agen › **Kirim perintah**: perintah antre untuk Claude Code, dijalankan saat gilirannya selesai
-  (maks 5, 30 menit), bisa dibatalkan.
-- Jalan lagi sendiri setelah HP restart atau aplikasi diperbarui. Di Xiaomi/HyperOS, Oppo, Vivo,
-  Huawei muncul sekali petunjuk **Mulai otomatis**.
-- Semua setelan lain ada di **Lanjutan** (kartu layar, notifikasi selesai, izin, putuskan laptop).
-- Izin: internet, status jaringan, notifikasi, layanan latar (`specialUse`), mulai saat boot,
-  pengecualian baterai, biometrik, tampil di atas aplikasi lain. Tanpa akses notifikasi,
-  aksesibilitas, kamera (pemindai Google Play services), atau penyimpanan.
-- Tanpa Google Play services: **Ketik kode** (alamat relay atau ip:port + kode 12 karakter, atau tempel
-  tautan `agentbridge://pair?...`).
+- QR berganti tiap 5 menit selama belum ada HP; kode 12 karakter di bawahnya bisa diketik di HP
+  (**Ketik kode**) kalau kamera/Google Play services tidak ada. Hangus setelah 5 kali salah.
+- Pasangkan ulang atau **Lupakan** HP: tray › **Pasangkan HP**, atau **Pengaturan › HP dan akun**.
+- Tanpa relay: HP harus di Wi-Fi yang sama dan sistem bisa meminta izin firewall / Local Network sekali.
+- HP yang sudah dipasangkan tidak perlu dipasangkan lagi setelah restart.
+- Aplikasi HP jalan lagi sendiri setelah HP restart. Di Xiaomi/HyperOS, Oppo, Vivo, Huawei muncul
+  sekali petunjuk **Mulai otomatis**.
 
 ## Menghubungkan agen
 
-**Hubungkan semua** di halaman **Mulai** memasang hook ke semua agen yang ditemukan (Claude Code,
-Codex CLI, Gemini CLI) yang belum terhubung. Per agen: menu tray › **Hubungkan/Lepas ...**, atau
-**Lanjutan › Agen**. Hook hanya ditulis saat tombol diklik, tidak pernah otomatis.
+**Hubungkan semua** (panduan pertama, atau **Pengaturan › Agen coding**) memasang hook ke semua agen
+yang ditemukan dan belum terhubung. Per agen: **Hubungkan / Lepas**. Hook hanya ditulis saat tombol
+diklik, tidak pernah otomatis.
 
-- Sebelum berkas diubah pertama kali, salinannya disimpan dengan akhiran `.bak-agent-bridge`.
-- Hook dan pengaturan lain di berkas itu tidak disentuh. Hook Tepi (`X-Tepi-Token`, `--relay`) juga
-  tidak disentuh. **Jangan hubungkan Tepi dan agent-bridge ke agen yang sama sekaligus**: keduanya
-  akan menjawab hook yang sama.
-- Berlaku untuk sesi agen yang baru dibuka.
-- Claude Code: `Stop`, `StopFailure`, `SessionEnd` memakai `curl` (di Windows lewat Git Bash yang
-  memang dibutuhkan Claude Code); event lain memakai hook `http`.
-- Codex dan Gemini memanggil `agent-bridge --ab-relay <agen>`, yang meneruskan event ke aplikasi.
+- Sebelum berkas diubah pertama kali, salinannya disimpan dengan akhiran `.bak-agent-bridge`. Hook dan
+  pengaturan lain di berkas itu tidak disentuh.
+- Berlaku untuk sesi agen yang **baru** dibuka.
+- Hook Tepi (`X-Tepi-Token`, `--relay`) tidak disentuh, tapi **jangan hubungkan Tepi dan Agent Bridge ke
+  agen yang sama sekaligus**: keduanya menjawab hook yang sama (aplikasi memberi peringatan).
+- Codex dan Gemini memanggil `AgentBridge.exe --ab-relay <agen>` / `agent-bridge --ab-relay <agen>`.
   Kalau aplikasi tidak jalan, perintah itu diam dan agen jalan seperti biasa.
-
-**WSL** (Windows): halaman pengaturan › *Agen di WSL* › **Cari distro** › **Pasang di WSL**. Hook
-memanggil `agent-bridge.exe` lewat interop WSL; interop harus menyala.
-
-**SSH**: halaman pengaturan › **Buat skrip**. Folder `ssh` di folder data berisi `.agent-bridge/`
-(skrip `ab-relay.sh` + `ab-header` berisi token), `hooks/` untuk digabung di server, dan
-`cara-pakai.txt`. Sambungkan dengan `ssh -R <port>:127.0.0.1:<port> user@server`. Buat skrip lagi
-kalau port berubah.
+- **WSL** (Windows): *Agen di WSL* › **Cari distro** › **Pasang di WSL** (interop WSL harus menyala).
+- **SSH**: **Buat skrip** menghasilkan folder `ssh` di folder data (skrip `ab-relay.sh`, `hooks/` untuk
+  digabung di server, `cara-pakai.txt`). Sambungkan dengan `ssh -R <port>:127.0.0.1:<port> user@server`.
+- Aplikasi dipindah folder setelah agen dihubungkan: **Lepas** lalu **Hubungkan** lagi.
 
 ## Menjawab dari HP
 
-- **Izinkan / Tolak** untuk izin biasa. **Izinkan sejenis 10 menit**: alat dan pola yang sama di sesi
-  yang sama lewat otomatis selama 10 menit (perintah berantai, redirect, atau berisiko tidak pernah).
-- Permintaan berisiko (hapus massal, unduh lalu jalankan, menyentuh rahasia, push paksa) selalu
-  butuh jawaban baru.
-- Pertanyaan: pilihan asli tampil di HP; pilihan ganda digabung `, `; jawaban lain diketik.
+- **Izinkan / Tolak**; **Selalu** (sesi ini); **Izinkan sejenis 10 menit**: alat dan pola yang sama di sesi
+  yang sama lolos otomatis selama 10 menit (perintah berantai, redirect, atau berisiko tidak pernah).
+- Permintaan berisiko (hapus massal, unduh lalu jalankan, menyentuh rahasia, push paksa) selalu ditanya lagi.
+- Pertanyaan: pilihan asli tampil di HP; pilihan ganda digabung `, `; jawaban lain bisa diketik.
 - Rencana: setujui, atau kirim masukan (agen lanjut merencanakan).
 - Tidak dijawab dalam 110 detik, atau **Jawab di terminal**: keputusan kembali ke terminal.
-- **Balas agen yang selesai** (Claude Code, mati sampai dinyalakan di pengaturan): saat giliran
-  selesai (≥ 20 detik) dan HP online, hook `Stop` menunggu balasan dari HP sampai 10 menit; teks
-  balasan dikirim sebagai `{"decision":"block","reason":...}` sehingga Claude lanjut bekerja.
-  Tidak ada yang diketik ke terminal.
-- **Kirim perintah dari HP** (Claude Code, nyala bawaan; matikan di pengaturan "Terima perintah dari
-  HP"): pilih sesi di HP, tulis perintah. Kalau agen sedang menunggu balasan, langsung terkirim.
-  Kalau masih bekerja, masuk antrean sesi itu (maks 5, kedaluwarsa 30 menit, bisa dibatalkan dari
-  HP) lalu dikirim satu per satu tiap kali agen berhenti, lewat hook `Stop` yang sama. Antrean hanya
-  di memori: hilang kalau aplikasi ditutup. Codex dan Gemini belum bisa.
+- Izinkan, rencana, balasan, dan perintah di HP selalu minta sidik jari / PIN dulu. Tolak tidak.
+- Di Windows kartu yang sama juga bisa dijawab langsung di island.
+- **Claude menunggu HP setelah selesai** (nyala bawaan): saat giliran Claude Code selesai dan HP online,
+  Claude menunggu balasanmu dari HP sampai 10 menit (island menampilkan *Menunggu HP · m:ss*). Mau
+  mengetik sendiri di terminal? **Tekan Esc di terminal**. Matikan di **Agen coding › Tunggu balasan dari
+  HP saat agen selesai** (macOS/Go: *Balas agen yang selesai dari HP*).
+- **Perintah dari HP masuk kapan?** Saat Claude sedang bekerja: di langkah alat berikutnya (langsung
+  masuk ke konteks Claude, tidak menunggu giliran selesai). Saat Claude menunggu HP: seketika. Saat
+  Claude diam tanpa menunggu: bersama pesan berikutnya di terminal / saat giliran berikutnya selesai.
 
-## Relay dan kode tim
+## Percakapan, balasan, dan antrean (Claude Code)
 
-Tanpa relay, HP dan laptop harus satu Wi-Fi. Dengan relay tim (folder `relay/`, jalankan di server
-dengan Docker), HP bisa menyambung dari mana saja:
+- **Percakapan**: halaman sesi di HP memuat isi percakapan dari transkrip sesi (hanya dibaca di
+  komputer, dikirim tersegel). Matikan di **Agen coding › Tampilkan percakapan di HP**.
+- **Balas agen yang selesai** (Windows: *Tunggu balasan dari HP saat agen selesai*; nyala bawaan): saat
+  giliran selesai dan HP online, hook `Stop` menunggu balasan dari HP (bawaan 10 menit); teksnya dikirim
+  ke Claude sebagai lanjutan pekerjaan. Tidak ada yang diketik ke terminal.
+- **Kirim perintah dari HP** (nyala; Windows: *Antrean perintah dari HP*, macOS: *Terima perintah dari
+  HP*): pilih sesi, tulis perintah. Kalau agen sedang bekerja, perintah masuk antrean sesi itu (maks 5,
+  kedaluwarsa 30 menit, bisa dibatalkan) dan masuk di langkah alat berikutnya; tanpa langkah alat lagi,
+  saat agen berhenti. Antrean hanya di memori.
+- **Sesi yang sudah berjalan** sebelum aplikasi dibuka ikut muncul sebagai *diam* (**Temukan sesi Claude
+  yang sudah berjalan**).
+- Codex dan Gemini belum bisa membalas atau mengantre.
 
-1. Admin menjalankan relay dengan `RELAY_TEAMS=pejuang:<kode-tim>` (kode 8–128 karakter) di balik HTTPS.
-2. Admin mengisi secret repo GitHub `AB_RELAY_URL` (`https://relay.domain.com`) dan `AB_TEAM_CODE`.
-   CI menanamkan keduanya ke aplikasi (`-ldflags -X`), jadi anggota tim tidak mengisi apa pun:
-   relay langsung menyala. Build Windows "island" (`windows/`) memakai nama env yang sama.
-3. Tanpa build tim: **Lanjutan › Koneksi**, centang **Sambung lewat relay tim**, isi alamat dan
-   **kode tim**, **Simpan**, lalu pasangkan HP lagi. Di build tim kolom ini juga bisa diubah;
-   mengosongkan kode tim kembali ke kode bawaan.
+## Token dan kuota
 
-> **Penting:** kode tim yang ditanam bisa dibaca dari berkas aplikasi. Repo, artefak Actions, dan
-> Releases harus **privat**, dan aplikasi hanya dibagikan ke anggota tim. Kalau bocor, ganti kode di
-> `RELAY_TEAMS` server dan secret `AB_TEAM_CODE`, lalu buat rilis baru.
+Model, persentase konteks, biaya sesi, dan kuota paket (5 jam / 7 hari) diambil dari **status line**
+Claude Code dan tampil di island, halaman pengaturan, dan HP.
 
-Laptop membuka WebSocket keluar ke `<relay>/link?id=<id>` dengan header `X-Tepi-Link` (rahasia
-laptop) dan `X-Relay-Team` (kode tim). Relay menolak laptop tanpa kode tim yang sah. Kalau
-**Juga lewat Wi-Fi yang sama** menyala, HP di Wi-Fi yang sama memakai jalur langsung. Rincian format: [docs/protocol.md](docs/protocol.md).
+- Status line dipasang saat **Hubungkan** Claude Code. Kalau Claude Code sudah dihubungkan dengan versi
+  lama aplikasi, klik **Hubungkan** sekali lagi. Status line milikmu sendiri tetap jalan (dirangkai di
+  belakang), dan dikembalikan saat **Lepas**.
+- Angka muncul setelah sesi Claude Code berikutnya menggambar status line-nya.
+- Kuota 5 jam / 7 hari (`rate_limits`) hanya dikirim Claude Code versi baru untuk langganan **Pro/Max**;
+  dengan API key atau versi lama yang tampil hanya model, konteks, dan biaya.
+
+## Menyala sendiri
+
+- Saat pertama jalan aplikasi mendaftar *mulai saat login* (Windows: `HKCU\...\Run\AgentBridge`; macOS:
+  LaunchAgent `~/Library/LaunchAgents/id.pejuangteknologi.agentbridge.plist`). Setelah restart aplikasi
+  diam di island/tray/menu bar tanpa membuka jendela. Matikan lewat **Jalan saat Windows mulai** (Windows:
+  **Pengaturan › Agen coding › Umum**) atau **Mulai saat login** (macOS/Go: menu atau footer halaman).
+- **Keluar** dari menu tidak menyalakan aplikasi lagi sampai login berikutnya.
+- Sambungan relay dibuka ulang otomatis setelah tidur/bangun atau ganti jaringan (jeda 2 detik naik
+  sampai 60 detik).
 
 ## Keamanan
 
-- Isi antara HP dan laptop disegel AES-256-CBC + HMAC-SHA256 dengan kunci pasangan (PBKDF2 dari
-  kode). Relay hanya meneruskan isi tersegel; pemilik relay tidak bisa membaca atau memalsukannya.
-  Setiap request bertanda waktu (±60 detik) dan nonce sekali pakai.
-- Server hook hanya di `127.0.0.1`, butuh token acak (`X-Bridge-Token`), dan menolak request
-  dari browser (header `Origin`).
-- Halaman pengaturan hanya di `127.0.0.1`, memeriksa Host, dan butuh kunci sesi acak.
-- Port LAN untuk HP (hanya kalau Wi-Fi dinyalakan; build tim mematikannya) terbuka di semua
-  antarmuka, tetapi hanya menjawab request yang ditandatangani kunci pasangan (atau kode pemasangan
-  yang masih berlaku).
-- Tidak ada yang dijalankan dari HP. Jawaban HP hanya menjadi keluaran hook.
-- Rahasia (kunci pasangan HP, rahasia relay, kode tim):
-  - Windows: dilindungi DPAPI (akun Windows saat ini) di `%APPDATA%\agent-bridge\`.
-  - macOS: berkas mode `0600` di folder `0700` `~/Library/Application Support/agent-bridge/`
-    (tanpa Keychain supaya build tetap ringan). Siapa pun yang bisa masuk sebagai akun itu bisa
-    membacanya, sama seperti berkas konfigurasi agen.
-- Pengaturan biasa (port, token hook, alamat relay) ada di `config.json` di folder yang sama. Token
-  hook memang juga tertulis polos di berkas hook agen.
+- **Tersegel ujung ke ujung**: isi antara HP dan komputer disegel AES-256-CBC + HMAC-SHA256 dengan kunci
+  pasangan (PBKDF2 dari kode pemasangan). Relay hanya meneruskan isi tersegel: pemilik relay tidak bisa
+  membaca atau memalsukannya. Setiap request bertanda waktu (±60 detik) dan nonce sekali pakai.
+- **Kode tim menjaga relay**: relay hanya menerima laptop yang menunjukkan kode tim yang sah
+  (`X-Relay-Team`). Kode tim tidak membuka HP atau sesi siapa pun; ia hanya izin memakai relay.
+- **Kode undangan = rahasia**: berisi kode tim. Bagikan hanya ke anggota tim; ganti kode tim di relay
+  kalau bocor.
+- Server hook hanya di `127.0.0.1`, butuh token acak (`X-Bridge-Token`), dan menolak request dari
+  browser. Halaman pengaturan (build Go) hanya di `127.0.0.1`, memeriksa Host, dan butuh kunci sesi acak.
+- Port Wi-Fi untuk HP (hanya kalau dinyalakan, atau tanpa relay) hanya menjawab request yang
+  ditandatangani kunci pasangan atau kode pemasangan yang masih berlaku.
+- Tidak ada perintah yang dijalankan dari HP: jawaban HP hanya menjadi keluaran hook, dan perintah dari
+  HP hanya diteruskan ke Claude Code sebagai teks.
+- Rahasia (kunci pasangan HP, rahasia relay, kode tim): Windows memakai DPAPI (akun Windows saat ini) di
+  `%APPDATA%\agent-bridge\`; macOS berkas mode `0600` di folder `0700`
+  `~/Library/Application Support/agent-bridge/`. Pengaturan biasa (port, token hook, alamat relay) ada di
+  `config.json` di folder yang sama.
 
-## Build
-
-```
-cd desktop
-go test ./...
-# Windows (tanpa CGO)
-set CGO_ENABLED=0
-go build -trimpath -ldflags "-H=windowsgui -s -w" -o agent-bridge.exe ./cmd/agent-bridge
-# macOS (systray butuh CGO)
-CGO_ENABLED=1 go build -trimpath -ldflags "-s -w" -o agent-bridge ./cmd/agent-bridge
-# Build tim: tambahkan ke -ldflags
-#   -X 'agentbridge/internal/config.BakedRelayURL=$AB_RELAY_URL' -X 'agentbridge/internal/config.BakedTeamCode=$AB_TEAM_CODE'
-```
+## Build dari sumber
 
 Windows island (C#, compiler bawaan Windows, tanpa Visual Studio):
 
 ```
 cd windows
-build.cmd            :: hasil: build\AgentBridge.exe (set AB_RELAY_URL / AB_TEAM_CODE dulu untuk build tim)
+build.cmd            :: hasil: build\AgentBridge.exe
 tests\run.cmd        :: harness tanpa jendela, folder sementara
 ```
 
-GitHub Actions (`.github/workflows/build.yml`) membuat `AgentBridge.exe` (island, utama untuk
-Windows), zip Go Windows amd64/arm64 (sekunder, hanya artefak), serta
-`AgentBridge.app` universal untuk macOS dalam `.dmg` (seret ke Applications) dan `.zip`; tag `v*`
-membuat Release. Secret `AB_RELAY_URL` / `AB_TEAM_CODE` dipakai hanya lewat env build dan tidak
-pernah dicetak; di PR dari fork secret kosong, jadi hasilnya build tanpa kode tim. Build macOS
-hanya bertanda tangan ad-hoc (tanpa Developer ID/notarisasi), Windows tidak ditandatangani.
+Aplikasi Go (`desktop/`, Go sesuai `go.mod`):
 
-Struktur: `desktop/` aplikasi Go, `relay/` server relay tim (Node), `docs/protocol.md` protokol
-untuk aplikasi Android di `android/`. APK: `.github/workflows/android.yml` (manual atau tag `v*`),
-ditandatangani kunci tim dari secret `AB_KEYSTORE_BASE64`, `AB_STORE_PASSWORD`, `AB_KEY_ALIAS`,
-`AB_KEY_PASSWORD`; tanpa secret memakai kunci debug CI (nama berkas `-debugkey`). Jangan build
-Gradle di PC lemah, cukup CI.
+```
+cd desktop
+go vet ./...
+go test ./...
+# Windows (tanpa CGO)
+set CGO_ENABLED=0
+go build -trimpath -ldflags "-H=windowsgui -s -w" -o agent-bridge.exe ./cmd/agent-bridge
+# macOS: .app + .dmg universal (butuh Xcode Command Line Tools: xcode-select --install)
+./build-mac.sh       # hasil di desktop/dist/
+```
+
+Android: lewat GitHub Actions (`.github/workflows/android.yml`, manual atau tag `v*`). Tanpa secret
+penandatangan, APK memakai kunci debug CI (nama berkas `-debugkey`); untuk rilis sendiri isi
+`AB_KEYSTORE_BASE64`, `AB_STORE_PASSWORD`, `AB_KEY_ALIAS`, `AB_KEY_PASSWORD`.
+
+Relay: [`relay/README.md`](relay/README.md).
+
+GitHub Actions (`.github/workflows/build.yml`) membangun dan menguji `AgentBridge.exe`, zip Go Windows,
+dan `AgentBridge.app` macOS (`.dmg` + `.zip`); tag `v*` membuat Release. Build macOS hanya bertanda
+tangan ad-hoc, exe Windows tidak ditandatangani.
+
+Build privat opsional: env `AB_RELAY_URL` + `AB_TEAM_CODE` saat build menanam relay dan kode tim ke
+binari; hasilnya berisi kode tim, jangan pernah dibagikan di luar tim.
+
+## Lisensi
+
+MIT, lihat [`LICENSE`](LICENSE). Diadaptasi dari [Tepi](https://github.com/odlaver/tepi) dan
+[Tepi Android](https://github.com/odlaver/tepi-android) (MIT, © R. Revaldo Vabiansyah); rincian bagian
+yang diporting dan modul pihak ketiga ada di [`NOTICE`](NOTICE).
+
+Dikelola oleh PT Pejuang Teknologi Digital — https://pejuangteknologi.id/

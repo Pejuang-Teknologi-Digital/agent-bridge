@@ -106,5 +106,56 @@ namespace AgentBridge
         }
 
         float CtxWidth(SessionUsage u, Font f) { return u == null || u.Pct < 0 ? 0 : CtxBarW + 5 + p.Measure(u.Pct + "%", f); }
+
+        // Weekly plan use, -1 when unknown or already reset
+        int SevenPct()
+        {
+            var q = br.M.Quota;
+            return q == null || q.SevenDay == null || !q.SevenDay.Live(DateTime.UtcNow) ? -1 : q.SevenDay.Pct;
+        }
+
+        const string UsageSep = " · ";
+
+        // "7h 18%": the week's plan use, never mistaken for the context fill
+        static string SevenText(int pct) { return Lang.T("7h") + " " + pct + "%"; }
+
+        Color SevenInk(int pct) { return pct >= 90 ? p.T.Negative : pct >= 75 ? p.T.Warning : p.T.Sub; }
+
+        // Width after the model: " · 7h 18% · ctx [bar] 63%"
+        float UsageTailW(SessionUsage u, Font f)
+        {
+            float w = 0, sep = p.Measure(UsageSep, f);
+            int seven = SevenPct();
+            if (seven >= 0) w += sep + p.Measure(SevenText(seven), f);
+            if (u != null && u.Pct >= 0) w += sep + p.Measure(Lang.T("ctx") + " ", f) + CtxWidth(u, f);
+            return w;
+        }
+
+        float UsageWidth(string kind, SessionUsage u, Font f, float kindMax) { return Math.Min(kindMax, p.Measure(kind, f)) + UsageTailW(u, f); }
+
+        // "Opus · 7h 18% · ctx 63%" (no quota: "Opus · ctx 63%"); returns the width used
+        float DrawUsage(float x, float cy, string kind, SessionUsage u, Font f, float kindMax)
+        {
+            float x0 = x, sep = p.Measure(UsageSep, f);
+            p.Text(kind, f, p.T.Sub, x, cy, kindMax, StringAlignment.Near);
+            x += Math.Min(kindMax, p.Measure(kind, f));
+            int seven = SevenPct();
+            if (seven >= 0)
+            {
+                p.Text(UsageSep, f, p.T.Sub, x, cy, sep + 4, StringAlignment.Near);
+                x += sep;
+                string t = SevenText(seven);
+                p.Text(t, f, SevenInk(seven), x, cy, p.Measure(t, f) + 4, StringAlignment.Near);
+                x += p.Measure(t, f);
+            }
+            if (u != null && u.Pct >= 0)
+            {
+                string lead = UsageSep + Lang.T("ctx") + " ";
+                p.Text(lead, f, p.T.Sub, x, cy, p.Measure(lead, f) + 4, StringAlignment.Near);
+                x += sep + p.Measure(Lang.T("ctx") + " ", f);
+                x += DrawCtx(x, cy, u.Pct, f);
+            }
+            return x - x0;
+        }
     }
 }

@@ -219,4 +219,6 @@
     <string name="adv_notch_home_go">Kembalikan ke kamera</string>
     <string name="adv_notch_hidden">Notch disembunyikan sampai %1$s</string>
     <string name="adv_notch_show">Tampilkan</string>
+    <string name="chat_show_all">Lihat semua</string>
+    <string name="chat_show_less">Tutup</string>
 </resources>

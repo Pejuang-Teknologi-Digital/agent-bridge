@@ -17,6 +17,8 @@ class Confirm : Activity() {
         val what = intent.getStringExtra(WHAT).orEmpty()
         if (id < 0) { finish(); return }
         if (savedInstanceState != null) return
+        // Messages (queued command, reply) within a few minutes of a check, phone still unlocked: no new prompt
+        if (message() && recent()) { go(id); finish(); return }
         if (Build.VERSION.SDK_INT < 29) { lockScreen(what); return }
         val b = BiometricPrompt.Builder(this)
             .setTitle(getString(title()))
@@ -26,6 +28,7 @@ class Confirm : Activity() {
         try {
             b.build().authenticate(CancellationSignal(), mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) {
+                    passed()
                     go(id)
                     finish()
                 }
@@ -81,14 +84,29 @@ class Confirm : Activity() {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
         val id = intent.getIntExtra(ID, -1)
-        if (requestCode == 1 && resultCode == RESULT_OK && id >= 0) go(id)
+        if (requestCode == 1 && resultCode == RESULT_OK && id >= 0) { passed(); go(id) }
         finish()
     }
+
+    private fun message() = intent.hasExtra(REPLY) || intent.hasExtra(QUEUE)
+
+    private fun recent(): Boolean {
+        val km = getSystemService(android.app.KeyguardManager::class.java)
+        return lastOk > 0 && android.os.SystemClock.elapsedRealtime() - lastOk < GRACE_MS && km?.isKeyguardLocked == false
+    }
+
+    private fun passed() { lastOk = android.os.SystemClock.elapsedRealtime() }
 
     // System dialog fits two lines
     private fun brief(s: String) = if (s.length > 120) s.take(119) + "…" else s
 
     companion object {
+        // Last successful check (process memory only; a locked screen or app restart asks again)
+        @Volatile private var lastOk = 0L
+        // Messages only; approvals always ask
+        private const val GRACE_MS = 5 * 60 * 1000L
+        // Screen locked since the last check: ask again
+        fun locked() { lastOk = 0L }
         // Request id; finished turn id with REPLY; session handle with QUEUE
         const val ID = "id"
         const val WHAT = "what"

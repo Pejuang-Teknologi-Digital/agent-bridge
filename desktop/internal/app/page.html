@@ -70,6 +70,12 @@
   .mini + .mini { border-top:1px solid var(--line); }
   .foot .group { background:transparent; }
   .ver { margin:8px 8px 0; font-size:11.5px; color:var(--sub); line-height:1.4; }
+  .ver a { display:inline-block; font-size:11px; color:var(--sub); text-decoration:none; }
+  .ver a:hover { color:var(--text); text-decoration:underline; }
+  /* Invite code: shown once, selectable, wraps anywhere */
+  .invcode { font:12px/1.5 ui-monospace, "Cascadia Mono", Consolas, "SF Mono", Menlo, monospace; overflow-wrap:anywhere; user-select:all; color:var(--text); }
+  .linkbtn { border:0; background:none; padding:0; color:var(--sub); font-size:12px; text-decoration:underline; cursor:pointer; }
+  .linkbtn:hover { color:var(--text); }
 
   /* Page header: 52 px tile + 24 px title + note (PageHeader) */
   .head { display:flex; align-items:center; gap:16px; margin:0 0 24px; }
@@ -249,7 +255,7 @@
         <div class="seg" role="radiogroup" aria-labelledby="lblTheme" id="themeSeg">
           <button role="radio" data-v="system" data-t="Sistem">Sistem</button><button role="radio" data-v="dark" data-t="Gelap">Gelap</button><button role="radio" data-v="light" data-t="Terang">Terang</button></div></div>
     </div>
-    <div class="ver"><span id="ver">Agent Bridge</span></div>
+    <div class="ver"><span id="ver">Agent Bridge</span><br><a href="https://pejuangteknologi.id/" target="_blank" rel="noopener noreferrer">pejuangteknologi.id</a></div>
   </div>
 
   <main id="main">
@@ -271,6 +277,14 @@
       <div class="head"><span class="tile"><svg class="i"><use href="#i-start"/></svg></span>
         <div><h1 data-t="Mulai">Mulai</h1><p data-t="Tiga langkah, sekali saja.">Tiga langkah, sekali saja.</p></div></div>
       <div class="group" id="steps">
+        <!-- Before the QR, while no relay is set: the team invite code (or Wi-Fi only) -->
+        <div id="inviteStep" class="hide">
+          <div class="row one wide"><span class="tile"><svg class="i"><use href="#i-key"/></svg></span>
+            <div class="txt"><label class="t" for="joinCodeM" data-t="Tempel kode undangan tim">Tempel kode undangan tim</label><div class="d" data-t="Dari admin tim, diawali ab1-">Dari admin tim, diawali ab1-</div></div>
+            <div class="ctl"><input class="field" type="text" id="joinCodeM" placeholder="ab1-…" spellcheck="false" autocomplete="off"><button class="btn pri" id="joinBtnM" data-t="Gabung">Gabung</button></div></div>
+          <div class="note" style="margin:0 16px 12px 56px"><button class="linkbtn" id="skipInvite" data-t="Lewati (Wi-Fi saja)">Lewati (Wi-Fi saja)</button></div>
+          <div class="msg" id="joinMsgM" style="margin:0 16px 12px 56px"></div>
+        </div>
         <div class="row" id="step1"><span class="tile" id="num1">1</span>
           <div class="txt"><div class="t" data-t="Pasangkan HP">Pasangkan HP</div><div class="d" id="step1Sub"></div></div></div>
         <div class="qr hide" data-qr>
@@ -313,6 +327,13 @@
 
       <div class="cap" data-t="Koneksi">Koneksi</div>
       <div class="group">
+        <div class="row one wide"><span class="tile"><svg class="i"><use href="#i-key"/></svg></span>
+          <div class="txt"><label class="t" for="joinCode" data-t="Kode undangan tim">Kode undangan tim</label><div class="d" data-t="Relay dan kode tim terisi sendiri">Relay dan kode tim terisi sendiri</div></div>
+          <div class="ctl"><input class="field" type="text" id="joinCode" placeholder="ab1-…" spellcheck="false" autocomplete="off"><button class="btn pri" id="joinBtn" data-t="Gabung">Gabung</button></div></div>
+      </div>
+      <div class="msg" id="joinMsg"></div>
+      <div class="gap" style="height:12px"></div>
+      <div class="group">
         <div class="row"><span class="tile"><svg class="i"><use href="#i-cloud"/></svg></span>
           <div class="txt"><div class="t" id="lblRelay" data-t="Relay tim">Relay tim</div><div class="d" id="relaySub"></div></div>
           <div class="ctl"><label class="sw"><input type="checkbox" role="switch" id="relayOn" aria-labelledby="lblRelay"><span></span></label></div></div>
@@ -323,8 +344,19 @@
           <div class="txt"><label class="t" for="team" data-t="Kode tim">Kode tim</label></div>
           <div class="ctl"><input class="field" type="password" id="team" placeholder="kode dari admin" autocomplete="off"><button class="btn" id="relaySave" data-t="Simpan">Simpan</button></div></div>
       </div>
-      <div class="note hide" id="bakedNote" data-t="Relay dan kode tim sudah bawaan aplikasi. Kosongkan kode tim untuk memakai kode bawaan.">Relay dan kode tim sudah bawaan aplikasi. Kosongkan kode tim untuk memakai kode bawaan.</div>
       <div class="msg" id="relayMsg"></div>
+      <div id="inviteBox" class="hide">
+        <div class="gap" style="height:12px"></div>
+        <div class="group">
+          <div class="row"><span class="tile"><svg class="i"><use href="#i-shield"/></svg></span>
+            <div class="txt"><div class="t" data-t="Undang anggota tim">Undang anggota tim</div><div class="d" data-t="Satu kode berisi alamat relay dan kode tim">Satu kode berisi alamat relay dan kode tim</div></div>
+            <div class="ctl"><button class="btn" id="inviteBtn" data-t="Buat kode undangan">Buat kode undangan</button></div></div>
+          <div class="row hide" id="inviteOut"><span class="tile"><svg class="i"><use href="#i-key"/></svg></span>
+            <div class="txt"><div class="invcode" id="inviteCode"></div><div class="d" style="color:var(--neg)" data-t="Siapa pun yang punya kode ini bisa memakai relay tim. Bagikan hanya ke anggota tim.">Siapa pun yang punya kode ini bisa memakai relay tim. Bagikan hanya ke anggota tim.</div></div>
+            <div class="ctl"><button class="btn pri" id="inviteCopy" data-t="Salin">Salin</button></div></div>
+        </div>
+        <div class="msg" id="inviteMsg"></div>
+      </div>
       <div class="gap"></div>
 
       <div class="group">
@@ -374,7 +406,7 @@
       <div class="cap" data-t="Dari HP (Claude Code)">Dari HP (Claude Code)</div>
       <div class="group">
         <div class="row" id="replyRow"><span class="tile"><svg class="i"><use href="#i-reply"/></svg></span>
-          <div class="txt"><div class="t" id="lblReply" data-t="Balas agen yang selesai dari HP">Balas agen yang selesai dari HP</div><div class="d" data-t="Agen menunggu balasanmu sebelum benar-benar berhenti">Agen menunggu balasanmu sebelum benar-benar berhenti</div></div>
+          <div class="txt"><div class="t" id="lblReply" data-t="Balas agen yang selesai dari HP">Balas agen yang selesai dari HP</div><div class="d" data-t="Agen menunggu balasanmu sebelum benar-benar berhenti">Agen menunggu balasanmu sebelum benar-benar berhenti</div><div class="d" data-t="Tekan Esc di terminal untuk mengetik sendiri">Tekan Esc di terminal untuk mengetik sendiri</div></div>
           <div class="ctl"><label class="sw"><input type="checkbox" role="switch" id="replyOn" aria-labelledby="lblReply"><span></span></label></div></div>
         <div class="row one" id="waitRow"><span class="tile"><svg class="i"><use href="#i-clock"/></svg></span>
           <div class="txt"><label class="t" for="replyWait" data-t="Tunggu balasan">Tunggu balasan</label></div>
@@ -452,7 +484,17 @@ const EN = {
   'HP yang menjawab agen, dan jalurnya ke komputer ini.': 'The phone that answers your agents, and how it reaches this computer.',
   'HP': 'Phone', 'Lupakan': 'Forget', 'Kode berlaku 5 menit dan diganti sendiri selama belum ada HP.': 'A code lasts 5 minutes and renews itself until a phone is paired.',
   'Koneksi': 'Connection', 'Relay tim': 'Team relay', 'Alamat relay': 'Relay address', 'Kode tim': 'Team code', 'Simpan': 'Save',
-  'Relay dan kode tim sudah bawaan aplikasi. Kosongkan kode tim untuk memakai kode bawaan.': 'Relay and team code are built into this app. Leave the team code empty to use the built-in one.',
+  'Tekan Esc di terminal untuk mengetik sendiri': 'Press Esc in the terminal to type yourself',
+  'Kode undangan tim': 'Team invite code', 'Relay dan kode tim terisi sendiri': 'Fills in the relay address and team code', 'Gabung': 'Join',
+  'Tempel kode undangan tim': 'Paste the team invite code', 'Dari admin tim, diawali ab1-': 'From your team admin, starts with ab1-', 'Lewati (Wi-Fi saja)': 'Skip (Wi-Fi only)',
+  'Tergabung · {0}': 'Joined · {0}', 'Tergabung ke tim {0}': 'Joined team {0}',
+  'Undang anggota tim': 'Invite team members', 'Satu kode berisi alamat relay dan kode tim': 'One code with the relay address and team code', 'Buat kode undangan': 'Create invite code',
+  'Siapa pun yang punya kode ini bisa memakai relay tim. Bagikan hanya ke anggota tim.': 'Anyone with this code can use the team relay. Share it only with team members.',
+  'Salin': 'Copy', 'Tersalin': 'Copied', 'Salin manual: pilih kodenya lalu Ctrl+C': 'Copy by hand: select the code, then Ctrl+C',
+  'Tempel kode undangan tim dulu.': 'Paste the team invite code first.', 'Ini bukan kode undangan Agent Bridge (harus diawali ab1-).': 'This is not an Agent Bridge invite code (it starts with ab1-).',
+  'Kode undangan terlalu panjang.': 'The invite code is too long.', 'Kode undangan rusak atau terpotong. Salin ulang seluruh kodenya.': 'The invite code is damaged or cut off. Copy the whole code again.',
+  'Alamat relay di kode undangan tidak valid (harus https://).': 'The relay address in the invite code is not valid (must be https://).',
+  'Kode tim di kode undangan harus 8-128 karakter tanpa spasi.': 'The team code in the invite code must be 8-128 characters, no spaces.',
   'Juga lewat Wi-Fi yang sama': 'Also over the same Wi-Fi', 'Tanpa relay; sistem bisa minta izin firewall': 'No relay needed; the system may ask for firewall access',
   'Hook dipasang dengan cadangan file lama; berlaku di sesi agen baru.': 'Hooks are installed with a backup of the old file; they apply to new agent sessions.',
   'Di komputer ini': 'On this computer', 'Agen di WSL': 'Agents in WSL', 'Distro WSL': 'WSL distros', 'Pasang hook Claude Code dan Codex di distro WSL. Interop WSL harus menyala.': 'Install Claude Code and Codex hooks in a WSL distro. WSL interop must be on.',
@@ -557,7 +599,7 @@ const savePrefs = () => api('/api/prefs', { theme: root.dataset.theme, lang }).c
 seg('themeSeg', root.dataset.theme || 'system', (v) => { root.dataset.theme = v; savePrefs(); });
 seg('langSeg', lang, (v) => { lang = v; translate(); agentsKey = ''; if (lastStatus) paint(lastStatus); savePrefs(); });
 
-let codeUntil = 0, typing = false, lastStatus = null, agentsKey = '';
+let codeUntil = 0, typing = false, lastStatus = null, agentsKey = '', inviteSkipped = false;
 async function refresh() {
   let d;
   try { d = await api('/api/status'); } catch (e) { $('status').textContent = T('agent-bridge tidak berjalan'); return; }
@@ -605,8 +647,11 @@ function paint(d) {
   $('step1Sub').innerHTML = s.paired ? esc(F('Terpasang: {0}', dev)) + ' · ' + dot(s.online ? 'on' : 'off') + esc(T(s.online ? 'online' : 'offline'))
     : esc(T('Buka aplikasi agent-bridge di HP, ketuk Pindai, arahkan ke QR.'));
   if (s.paired && codeUntil) { codeUntil = 0; qrShow(false); }
+  // No relay and no phone yet: the team invite code comes before the QR (or Wi-Fi only)
+  const askInvite = !s.paired && !(s.relayOn && s.relayUrl) && !inviteSkipped && !s.notInstalled;
+  $('inviteStep').classList.toggle('hide', !askInvite);
   // Not paired yet: the QR is simply there (a fresh one when the old code ran out)
-  if (!s.paired && !codeUntil && !s.notInstalled) showQR();
+  if (!s.paired && !codeUntil && !s.notInstalled && !askInvite) showQR();
   $('found').textContent = todo.length ? F('Ditemukan: {0}. Hook dipasang dengan cadangan file lama.', todo.map((a) => a.Label).join(', '))
     : done.length ? F('Terhubung: {0}', done.map((a) => a.Label).join(', '))
     : T('Belum ada agen terpasang di komputer ini (Claude Code, Codex CLI, Gemini CLI).');
@@ -617,7 +662,8 @@ function paint(d) {
   $('relaySub').innerHTML = s.relayOn
     ? dot(s.relayUp ? 'on' : 'off') + esc(T(s.relayUp ? 'Relay: tersambung' : 'Relay: terputus')) + (!s.relayUp && s.relayErr ? ' (' + esc(s.relayErr) + ')' : '')
     : esc(T('HP bisa tersambung dari mana saja'));
-  $('bakedNote').classList.toggle('hide', !s.baked);
+  $('inviteBox').classList.toggle('hide', !s.canInvite);
+  if (!s.canInvite) { $('inviteOut').classList.add('hide'); $('inviteCode').textContent = ''; }
   if (!typing) {
     $('relayOn').checked = s.relayOn; $('relayUrl').value = s.relayUrl || '';
     $('team').placeholder = T(s.hasTeam ? 'tersimpan (isi untuk ganti)' : 'kode dari admin');
@@ -746,6 +792,42 @@ async function saveRelay() {
 $('relaySave').onclick = saveRelay;
 $('relayOn').onchange = saveRelay;
 for (const id of ['relayUrl', 'team']) $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') saveRelay(); });
+
+// Team invite code: join (Mulai and HP dan akun), make one to share
+async function joinInvite(field, msg) {
+  const code = $(field).value;
+  let r;
+  try { r = await api('/api/join', { code }); } catch (err) { r = { ok: false, error: err.message }; }
+  if (r.ok) {
+    $(field).value = '';
+    const st = (await api('/api/status').catch(() => null)) || lastStatus;
+    const name = st && st.status && st.status.teamName;
+    say(msg, name ? F('Tergabung ke tim {0}', name) : F('Tergabung · {0}', st && st.status ? st.status.relayUrl : ''));
+  } else say(msg, T(r.error), true);
+  refresh();
+}
+$('joinBtn').onclick = () => joinInvite('joinCode', 'joinMsg');
+$('joinBtnM').onclick = () => joinInvite('joinCodeM', 'joinMsgM');
+$('joinCode').addEventListener('keydown', (e) => { if (e.key === 'Enter') joinInvite('joinCode', 'joinMsg'); });
+$('joinCodeM').addEventListener('keydown', (e) => { if (e.key === 'Enter') joinInvite('joinCodeM', 'joinMsgM'); });
+$('skipInvite').onclick = () => { inviteSkipped = true; if (lastStatus) paint(lastStatus); };
+$('inviteBtn').onclick = async () => {
+  let r;
+  try { r = await api('/api/invite', {}); } catch (err) { r = { ok: false, error: err.message }; }
+  if (!r.ok) { say('inviteMsg', T(r.error), true); return; }
+  $('inviteCode').textContent = r.code;
+  $('inviteOut').classList.remove('hide');
+  say('inviteMsg', '');
+};
+$('inviteCopy').onclick = async () => {
+  try { await navigator.clipboard.writeText($('inviteCode').textContent); say('inviteMsg', T('Tersalin')); }
+  catch (err) {
+    // No clipboard permission: select it for Ctrl+C
+    const range = document.createRange(); range.selectNodeContents($('inviteCode'));
+    const sel = getSelection(); sel.removeAllRanges(); sel.addRange(range);
+    say('inviteMsg', T('Salin manual: pilih kodenya lalu Ctrl+C'));
+  }
+};
 async function saveReply() {
   try { await api('/api/reply', { on: $('replyOn').checked, wait: parseInt($('replyWait').value, 10) || 600 }); say('otherMsg', T('Tersimpan')); }
   catch (err) { say('otherMsg', err.message, true); }
@@ -803,7 +885,7 @@ $('sshBtn').onclick = async () => {
 translate();
 refresh().then(() => {
   // Tray › Pasangkan HP: straight to a code
-  if (wantPair && lastStatus) { go(mulaiShown && !lastStatus.status.paired ? 'mulai' : 'hp'); if (!codeUntil) showQR(); }
+  if (wantPair && lastStatus) { go(mulaiShown && !lastStatus.status.paired ? 'mulai' : 'hp'); if (!codeUntil && $('inviteStep').classList.contains('hide')) showQR(); }
 });
 setInterval(refresh, 3000);
 </script>

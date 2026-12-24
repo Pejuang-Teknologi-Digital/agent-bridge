@@ -22,6 +22,7 @@ const (
 	ChatMaxItems  = 40
 	chatTextMax   = 4000
 	chatToolMax   = 60
+	chatTaskMax   = 80
 	chatCharsMax  = 64000
 	hookLead      = "Stop hook feedback:"
 )
@@ -183,15 +184,16 @@ func mapChatLine(line []byte, at int64, items []ChatItem) []ChatItem {
 		}
 		// How a phone reply or queued command comes back: the Stop hook's reason
 		if strings.HasPrefix(text, hookLead) || ojson.Str(ojson.Obj(o, "hookFeedback"), "event") == "Stop" {
-			if t := hookText(text); t != "" {
+			if t := hookText(stripReminders(text)); t != "" {
 				items = append(items, chatItem(at, 0, "phone", t, ms))
 			}
 			return items
 		}
-		if ojson.True(o, "isMeta") || skipUser(text) {
+		role, t := userChat(text)
+		if role == "" || (role == "user" && ojson.True(o, "isMeta")) {
 			return items
 		}
-		return append(items, chatItem(at, 0, "user", text, ms))
+		return append(items, chatItem(at, 0, role, t, ms))
 	}
 	for k, v := range ojson.Arr(msg, "content") {
 		b, _ := v.(*ojson.Object)
@@ -245,14 +247,162 @@ func userText(msg *ojson.Object) (string, bool) {
 	return "", false
 }
 
-// skipUser: slash commands, their output, reminders and interruptions are not chat.
+// userChat: what a user line shows. role "user"; "tool" for a background task that ended; "" when it
+// is not chat (harness tags, command output, interruptions, images only).
+func userChat(text string) (string, string) {
+	t := strings.TrimSpace(stripReminders(text))
+	switch {
+	case strings.HasPrefix(t, "<task-notification>"):
+		return "tool", taskLine(t)
+	case strings.HasPrefix(t, "<command-"):
+		if s := slashLine(t); s != "" {
+			return "user", s
+		}
+		return "", ""
+	case skipUser(t):
+		return "", ""
+	}
+	t = strings.TrimSpace(stripImages(t))
+	if t == "" {
+		return "", ""
+	}
+	return "user", t
+}
+
+// skipUser: command output, reminders, hook blocks and interruptions are not chat.
 func skipUser(text string) bool {
 	for _, p := range []string{"<command-", "<local-command-", "<system-reminder>", "<bash-", "<user-prompt-submit-hook>", "[Request interrupted", "Caveat: "} {
 		if strings.HasPrefix(text, p) {
 			return true
 		}
 	}
-	return false
+	return harnessTag(text)
+}
+
+// harnessTag: starts with a hyphenated lowercase tag such as <task-notification> or <local-command-stdout>.
+func harnessTag(t string) bool {
+	if !strings.HasPrefix(t, "<") {
+		return false
+	}
+	end := strings.IndexByte(t, '>')
+	if end < 4 {
+		return false
+	}
+	name := t[1:end]
+	if strings.HasPrefix(name, "-") || strings.HasSuffix(name, "-") || !strings.Contains(name, "-") {
+		return false
+	}
+	for _, c := range name {
+		if !(c >= 'a' && c <= 'z' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+// stripReminders drops <system-reminder>…</system-reminder> blocks (an unclosed one: to the end).
+func stripReminders(s string) string {
+	const open, closeTag = "<system-reminder>", "</system-reminder>"
+	for {
+		i := strings.Index(s, open)
+		if i < 0 {
+			return s
+		}
+		j := strings.Index(s[i:], closeTag)
+		if j < 0 {
+			return s[:i]
+		}
+		s = s[:i] + s[i+j+len(closeTag):]
+	}
+}
+
+// stripImages drops "[Image #3]" and "[Image: source: …]" placeholders (and one space after).
+func stripImages(s string) string {
+	var b strings.Builder
+	for {
+		i := strings.Index(s, "[Image")
+		if i < 0 {
+			b.WriteString(s)
+			return b.String()
+		}
+		end := strings.IndexByte(s[i:], ']')
+		rest := s[i+6:]
+		if end < 0 || !(strings.HasPrefix(rest, ":") || strings.HasPrefix(rest, " #") && allDigits(s[i+8:i+end])) {
+			b.WriteString(s[:i+6])
+			s = rest
+			continue
+		}
+		b.WriteString(s[:i])
+		s = strings.TrimPrefix(s[i+end+1:], " ")
+	}
+}
+
+func allDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// between: the text inside the first open…closeTag, "" without both.
+func between(s, open, closeTag string) string {
+	i := strings.Index(s, open)
+	if i < 0 {
+		return ""
+	}
+	s = s[i+len(open):]
+	j := strings.Index(s, closeTag)
+	if j < 0 {
+		return ""
+	}
+	return s[:j]
+}
+
+// taskLine: "Tugas latar selesai: <summary>" from a <task-notification>.
+func taskLine(t string) string {
+	lead := "Tugas latar selesai"
+	switch strings.TrimSpace(between(t, "<status>", "</status>")) {
+	case "failed", "error":
+		lead = "Tugas latar gagal"
+	case "killed", "stopped", "cancelled", "canceled":
+		lead = "Tugas latar dihentikan"
+	}
+	sum := textfmt.OneLine(between(t, "<summary>", "</summary>"), chatTaskMax+1)
+	if textfmt.Len(sum) > chatTaskMax {
+		sum = textfmt.Cut(sum, chatTaskMax) + "…"
+	}
+	if sum == "" {
+		return lead
+	}
+	return lead + ": " + sum
+}
+
+// Built-in commands that only change the terminal: not chat
+var quietCommands = map[string]bool{"clear": true, "exit": true, "quit": true, "model": true, "config": true, "status": true, "cost": true,
+	"help": true, "context": true, "usage": true, "theme": true, "vim": true, "statusline": true, "doctor": true, "login": true, "logout": true,
+	"resume": true, "mcp": true, "permissions": true, "hooks": true, "agents": true, "memory": true, "ide": true, "terminal-setup": true,
+	"privacy-settings": true, "release-notes": true, "upgrade": true, "export": true, "add-dir": true, "todos": true, "bashes": true, "output-style": true}
+
+// slashLine: "/review 12" from <command-name>/review</command-name>…<command-args>12</command-args>; "" without
+// a name or for a built-in one.
+func slashLine(t string) string {
+	name := textfmt.OneLine(strings.TrimPrefix(strings.TrimSpace(between(t, "<command-name>", "</command-name>")), "/"), 60)
+	if name == "" || quietCommands[name] {
+		return ""
+	}
+	args := textfmt.OneLine(between(t, "<command-args>", "</command-args>"), chatToolMax+1)
+	if textfmt.Len(args) > chatToolMax {
+		args = textfmt.Cut(args, chatToolMax) + "…"
+	}
+	if args == "" {
+		return "/" + name
+	}
+	return "/" + name + " " + args
 }
 
 // hookText: "Stop hook feedback:\n[curl …]: text" (older) or "Stop hook feedback:\ntext".

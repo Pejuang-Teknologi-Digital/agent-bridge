@@ -4,6 +4,7 @@
 //	agent-bridge                       tray / menu bar app
 //	agent-bridge --ab-relay <agent> …  hook bridge called by command-based agents
 //	agent-bridge --ab-statusline        Claude Code statusLine (usage to the app, own line chained)
+//	agent-bridge join <ab1-…>           apply a team invite code (scripted installs), exit 0 or 1
 package main
 
 import (
@@ -23,6 +24,10 @@ func main() {
 	// Claude Code statusLine: usage to the app, the user's own line chained
 	if len(os.Args) > 1 && (os.Args[1] == "--ab-statusline" || os.Args[1] == "statusline") {
 		os.Exit(statusline.Run(os.Args[1:], os.Stdin, os.Stdout, os.Getenv))
+	}
+	// Team invite code for scripted installs
+	if len(os.Args) > 1 && (os.Args[1] == "join" || os.Args[1] == "--join") {
+		os.Exit(runJoin(os.Args[2:], consoleOut()))
 	}
 	// One instance per user
 	if !hookcli.Hold() {

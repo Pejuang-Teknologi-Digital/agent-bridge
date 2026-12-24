@@ -25,6 +25,10 @@ namespace AgentBridge
             if (args.Length > 0 && StatusLine.IsFlag(args[0]))
                 return StatusLine.Run(Console.IsInputRedirected ? Console.OpenStandardInput() : null, Console.OpenStandardOutput());
 
+            // Team invite code for scripted installs: AgentBridge.exe --join ab1-…
+            if (args.Length > 0 && args[0] == InviteCli.Flag)
+                return InviteCli.Run(args);
+
             bool login = Array.IndexOf(args, "--login") >= 0;
             bool created;
             var mutex = new Mutex(true, App.MutexName, out created);

@@ -38,7 +38,7 @@ namespace AgentBridge
             Directory.CreateDirectory(Path.Combine(root, "home"));
             Console.WriteLine("temp: " + root);
             Ok(Config.TestMode && Config.Dir.StartsWith(root) && Config.Home.StartsWith(root), "isolated dirs");
-            var steps = new Action[] { HookOutput, QueueAtStop, WaitAndSent, ChatTranscript, PhoneWire, ClaudeCoexist, CommandCoexist, StatusParse, StatusChain, StatusLink, StatusState, RelayHeaders, PairLinks, RelayCli, BakedDefaults, Persist, SettingsPages, IslandViews };
+            var steps = new Action[] { HookOutput, QueueAtStop, QueueMidTurn,WaitAndSent, ChatTranscript, PhoneWire, ClaudeCoexist, CommandCoexist, StatusParse, StatusChain, StatusLink, StatusState, RelayHeaders, PairLinks, RelayCli, BakedDefaults, InviteCodes, Persist, SettingsPages, IslandViews, ChatHarnessText };
             foreach (var s in steps)
             {
                 Console.WriteLine(s.Method.Name);
@@ -123,6 +123,42 @@ namespace AgentBridge
         }
 
         // 2. Phone command queue delivered at the session's next Stop, through a real hook server
+        // Phone commands mid-turn: a Claude PostToolUse takes them all (additionalContext), Stop is the fallback
+        static void QueueMidTurn()
+        {
+            var m = new Manager();
+            int port = AgentHub.FreePort();
+            const string token = "tok-mid-0123456789abcdef012345";
+            var hub = new AgentHub(port, token, 5) { Received = m.OnHook, Expired = m.DropApproval, HoldEnded = m.HoldOver, TakeQueued = m.TakeQueued, TakeAllQueued = m.TakeAllQueued };
+            Ok(hub.Start(), "hub on 127.0.0.1:" + port);
+            int st;
+            try
+            {
+                string tool = ",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"ls\"}";
+                Post(port, token, "/hook", Ev("UserPromptSubmit", "m1"), out st);
+                var s = m.Sessions.Find(x => x.Id == "m1");
+                Eq("", Post(port, token, "/hook", Ev("PostToolUse", "m1", tool), out st), "post tool without queue: empty");
+                Eq(200, st, "post tool 200");
+                m.PhoneQueue(s.Handle, "cek juga README");
+                m.PhoneQueue(s.Handle, "lalu jalankan tes");
+                string got = Post(port, token, "/hook", Ev("PostToolUse", "m1", tool), out st);
+                var hso = Json.Obj(Json.Parse(got), "hookSpecificOutput");
+                Eq("PostToolUse", Json.Str(hso, "hookEventName"), "mid-turn: hookEventName");
+                Eq(AgentReply.MidTurnLead + "cek juga README\n\nlalu jalankan tes", Json.Str(hso, "additionalContext"), "mid-turn: all queued commands, blank line apart");
+                var sent = m.SentOf(s);
+                Ok(m.QueueOf(s).Count == 0 && sent.Count == 2 && sent.TrueForAll(x => x.Sent), "mid-turn: items marked sent (listed as sent for the phone)");
+                Eq("", Post(port, token, "/hook", Ev("PostToolUse", "m1", tool), out st), "next tool step: nothing left");
+                Eq("", Post(port, token, "/hook", Ev("Stop", "m1"), out st), "stop after mid-turn delivery: not blocked again");
+                // Fallback: queued with no tool step left, Stop still delivers
+                m.PhoneQueue(s.Handle, "satu lagi");
+                Eq("{\"decision\":\"block\",\"reason\":\"satu lagi\"}", Post(port, token, "/hook", Ev("Stop", "m1"), out st), "stop fallback still delivers");
+                // Codex: PostToolUse untouched
+                Post(port, token, "/hook/codex", Ev("UserPromptSubmit", "c9"), out st);
+                Eq("", Post(port, token, "/hook/codex", Ev("PostToolUse", "c9", tool), out st), "codex post tool untouched");
+            }
+            finally { hub.Stop(); }
+        }
+
         static void QueueAtStop()
         {
             var m = new Manager();
@@ -310,6 +346,45 @@ namespace AgentBridge
             pm.PlanFeedback(pa.Id, "  tambah tes  ");
             Ok(pa.Decision == "deny" && pa.Feedback == "tambah tes" && pm.Approvals.Count == 0, "plan feedback: deny with reason");
             Ok(AgentHub.Decision(pa).Contains("tambah tes"), "plan feedback reaches the hook output");
+        }
+
+        // 2c'. Harness text in user lines (same lines as desktop chat_test.go harnessTranscript)
+        static void ChatHarnessText()
+        {
+            var sb = new StringBuilder();
+            sb.Append(JUser("<task-notification>\n<task-id>b7x2k</task-id>\n<status>completed</status>\n<summary>Agent \"Cek build\" completed</summary>\n<result>panjang sekali hasilnya</result>\n</task-notification>\nRead the output file to retrieve the result."));
+            sb.Append(JUser("<task-notification><task-id>q1</task-id><status>failed</status><summary>" + new string('s', 100) + "</summary></task-notification>"));
+            sb.Append(JUser("<system-reminder>\nWhatever you do, remember X.\n</system-reminder>"));
+            sb.Append(JUser("<command-message>review</command-message>\n<command-name>/review</command-name>\n<command-args>123</command-args>"));
+            sb.Append(JUser("<command-message>clear</command-message>\n<command-name>/clear</command-name>\n<command-args></command-args>"));
+            sb.Append(JUser("<local-command-stdout>Set model to opus</local-command-stdout>"));
+            sb.Append(JUser("Caveat: The messages below were generated by the user while running local commands. DO NOT respond to these messages.", ",\"isMeta\":true"));
+            sb.Append(JUser("Caveat: The messages below were generated by the user while running local commands."));
+            sb.Append(JUser("[Request interrupted by user]"));
+            sb.Append(JUser("[Request interrupted by user for tool use]"));
+            sb.Append("{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"t9\",\"content\":\"ok\"},{\"type\":\"text\",\"text\":\"ekor\"}]}}\n");
+            sb.Append("{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"image/png\",\"data\":\"AAAA\"}}]}}\n");
+            sb.Append(JUser("[Image #12]"));
+            sb.Append(JUser("[Image #12] perlu di format gak sih UI kaya gini?"));
+            sb.Append(JUser("tolong cek ini<system-reminder>\nrahasia pengingat\n</system-reminder>\nterima kasih"));
+            sb.Append(JUser("<bash-input>ls</bash-input>"));
+            sb.Append(JUser("<user-prompt-submit-hook>x</user-prompt-submit-hook>"));
+            sb.Append(JUser("<div>html asli</div>"));
+            sb.Append(JUser("Stop hook feedback:\nbalasan HP<system-reminder>r</system-reminder>"));
+            var items = AgentChat.Parse(new UTF8Encoding(false).GetBytes(sb.ToString()), 0);
+            var got = new List<string>();
+            foreach (var x in items) got.Add(x.Role + "|" + x.Text);
+            var want = new[] {
+                "tool|Tugas latar selesai: Agent \"Cek build\" completed",
+                "tool|Tugas latar gagal: " + new string('s', 80) + "…",
+                "user|/review 123",
+                "user|perlu di format gak sih UI kaya gini?",
+                "user|tolong cek ini\nterima kasih",
+                "user|<div>html asli</div>",
+                "phone|balasan HP" };
+            Eq(string.Join("\n#\n", want), string.Join("\n#\n", got.ToArray()), "harness text: task notice, slash command, reminders, images, interruptions, caveats");
+            Eq("[Images] a b", AgentChat.StripImages("[Images] a [Image: source: C:\\x.png] b"), "image placeholders stripped");
+            Eq("a", AgentChat.StripReminders("a<system-reminder>b"), "unclosed reminder stripped to the end");
         }
 
         static string JUser(string text, string extra = "") { return "{\"type\":\"user\",\"timestamp\":\"2026-12-24T12:10:47.278Z\"" + extra + ",\"message\":{\"role\":\"user\",\"content\":" + Json.Encode(text) + "}}\n"; }
@@ -681,6 +756,12 @@ namespace AgentBridge
             Eq(Baked.Has, c.RelayOn, "relayOn default follows baked defaults");
             Eq(!Baked.Has, c.LanOn, "LAN default off only with baked defaults");
             Console.WriteLine("  info baked defaults present: " + Baked.Has);
+            Ok(c.ReplyOn && c.ReplyWait == 600, "replyOn on by default (missing key), wait 600 s");
+            c.ReplyOn = false;
+            c.Save();
+            Ok(!new Config().ReplyOn, "explicit replyOn false stays false");
+            c.Set("replyOn", true);
+            c.Save();
             c.HookPort = 1234;
             c.Set("someGoKey", "kept");
             c.Save();
@@ -689,6 +770,88 @@ namespace AgentBridge
             Secrets.Save(Secrets.Team, "tim-pejuang-01");
             Eq("tim-pejuang-01", Secrets.Load(Secrets.Team), "relay.team DPAPI round-trip");
             Ok(!File.ReadAllText(Path.Combine(Config.Dir, "relay.team")).Contains("pejuang"), "relay.team not plain text");
+        }
+
+        // Team invite code: ab1- + base64url(JSON), same bytes as the Go build (desktop/internal/config/invite_test.go)
+        static void InviteCodes()
+        {
+            const string plain = "ab1-eyJyIjoiaHR0cHM6Ly9yZWxheS5leGFtcGxlLmNvbSIsInQiOiJ0aW0tcGVqdWFuZy0wMSJ9";
+            const string named = "ab1-eyJyIjoiaHR0cHM6Ly9yZWxheS5leGFtcGxlLmNvbS9hYiIsInQiOiJ0aW0tcGVqdWFuZy0wMSIsIm4iOiJUaW0gSW50aSJ9";
+            Eq(plain, Invite.Encode("https://relay.example.com/", " tim-pejuang-01 ", null), "encode: shared test vector");
+            Eq(named, Invite.Encode("https://relay.example.com/ab", "tim-pejuang-01", "Tim Inti"), "encode with path and team name");
+            string err;
+            var d = Invite.Parse(named, out err);
+            Ok(d != null && d.Relay == "https://relay.example.com/ab" && d.Team == "tim-pejuang-01" && d.Name == "Tim Inti" && err == null, "parse round trip");
+            string odd = Invite.Encode("https://relay.example.com", "a\"b\\c{}:,=/+x", "Tim \"A\"");
+            d = Invite.Parse(odd, out err);
+            Ok(d != null && d.Team == "a\"b\\c{}:,=/+x" && d.Name == "Tim \"A\"", "round trip with JSON and base64 characters in the team code");
+            d = Invite.Parse("Halo, ini kode tim kita:\r\n  " + plain + ".\r\nJangan disebar ya", out err);
+            Ok(d != null && d.Team == "tim-pejuang-01", "found inside a pasted sentence");
+            Ok(Invite.Parse("\n\t" + plain + "\r\n", out err) != null, "whitespace and new lines trimmed");
+            Ok(Invite.Parse(plain + "==", out err) != null, "stray padding accepted");
+            Ok(Invite.Parse("ab1-eyJyIjoiaHR0cDovL2xvY2FsaG9zdDo4Nzg3IiwidCI6InRpbS1wZWp1YW5nLTAxIn0", out err) != null, "http allowed for localhost only");
+            var bad = new Dictionary<string, string>
+            {
+                { "", "Tempel kode undangan tim dulu." },
+                { "   ", "Tempel kode undangan tim dulu." },
+                { "ab2-eyJyIjoiaHR0cHM6Ly9yZWxheS5leGFtcGxlLmNvbSIsInQiOiJ0aW0tcGVqdWFuZy0wMSJ9", "Ini bukan kode undangan Agent Bridge (harus diawali ab1-)." },
+                { "hello world", "Ini bukan kode undangan Agent Bridge (harus diawali ab1-)." },
+                { "ab1-!!!!", "Ini bukan kode undangan Agent Bridge (harus diawali ab1-)." },
+                { "ab1-abcde", "Kode undangan rusak atau terpotong. Salin ulang seluruh kodenya." },
+                { "ab1-eyJyIjoiaHR0cHM6Ly9yZWxheS5leGFtcGxl", "Kode undangan rusak atau terpotong. Salin ulang seluruh kodenya." },
+                { "ab1-WzEsMl0", "Kode undangan rusak atau terpotong. Salin ulang seluruh kodenya." },
+                { "ab1-eyJyIjoiaHR0cDovL3JlbGF5LmV4YW1wbGUuY29tIiwidCI6InRpbS1wZWp1YW5nLTAxIn0", "Alamat relay di kode undangan tidak valid (harus https://)." },
+                { "ab1-eyJyIjoiaHR0cHM6Ly9yZWxheS5leGFtcGxlLmNvbSIsInQiOiJzaG9ydCJ9", "Kode tim di kode undangan harus 8-128 karakter tanpa spasi." },
+            };
+            foreach (var kv in bad)
+            {
+                d = Invite.Parse(kv.Key, out err);
+                Ok(d == null && err == kv.Value, "rejected: '" + kv.Key + "'" + (err == kv.Value ? "" : " (got " + err + ")"));
+            }
+            Ok(Invite.Encode("http://relay.example.com", "tim-pejuang-01", null) == null, "no code for a remote http relay");
+            Ok(Invite.Encode("https://relay.example.com", "short", null) == null, "no code for a short team code");
+            Ok(Invite.Encode("https://relay.example.com", "has space in it", null) == null, "no code for a team code with spaces");
+            Ok(Invite.Encode("https://relay.example.com?x=1", "tim-pejuang-01", null) == null, "no code for a relay with a query");
+
+            // Applying: its own temp home, then back
+            string home = Environment.GetEnvironmentVariable("AGENT_BRIDGE_HOME");
+            Environment.SetEnvironmentVariable("AGENT_BRIDGE_HOME", Path.Combine(root, "invite-home"));
+            try
+            {
+                var br = new Bridge();
+                Ok(br.InviteCode() == null, "no invite to share before relay and team code are set");
+                Ok(br.NeedsInvite, "wizard offers the invite step without a relay");
+                Ok(br.C.LanOn && !br.C.RelayOn, "plain build: Wi-Fi on, relay off");
+                Ok(br.JoinInvite("ab1-abcde") != null && !br.C.RelayOn, "bad invite changes nothing");
+                Eq(null, br.JoinInvite("kode: " + named), "join applies the invite");
+                Ok(br.C.RelayOn && br.C.RelayUrl == "https://relay.example.com/ab" && Bridge.TeamCode == "tim-pejuang-01" && br.C.TeamName == "Tim Inti", "join sets relay, team code, name");
+                Ok(!br.C.LanOn, "relay-joined install: Wi-Fi listener off (no firewall prompt)");
+                Ok(!br.NeedsInvite, "no invite step once a relay is set");
+                var again = new Config();
+                Ok(again.RelayOn && again.RelayUrl == "https://relay.example.com/ab" && !again.LanOn, "join saved to config.json");
+                Ok(!File.ReadAllText(Path.Combine(Config.Dir, "config.json")).Contains("tim-pejuang"), "team code not in config.json");
+                Ok(!File.ReadAllText(Path.Combine(Config.Dir, "relay.team")).Contains("pejuang"), "team code stored with DPAPI");
+                Eq(named, br.InviteCode(), "invite made from the saved settings");
+                // Wi-Fi turned on by hand stays on through a later join
+                br.C.LanOn = true; br.C.LanChosen = true; br.C.Save();
+                Eq(null, br.JoinInvite(plain), "join again");
+                Ok(br.C.LanOn && br.C.TeamName == "", "Wi-Fi chosen by hand kept; old team name dropped");
+                Ok(br.SaveRelay(true, "https://other.example.com", "tim-lain-0001") == null && br.C.TeamName == "", "manual relay fields still work");
+                Eq(Invite.Encode("https://other.example.com", "tim-lain-0001", null), br.InviteCode(), "invite follows the manual fields");
+                // --join (scripted installs): only when the app is not running here
+                bool running;
+                System.Threading.Mutex m;
+                running = System.Threading.Mutex.TryOpenExisting(App.MutexName, out m);
+                if (m != null) m.Dispose();
+                Eq(1, InviteCli.Run(new[] { "--join", "ab1-abcde" }), "--join with a bad code exits 1");
+                if (running) Console.WriteLine("  info --join success path skipped: Agent Bridge runs on this PC");
+                else
+                {
+                    Eq(0, InviteCli.Run(new[] { "--join", plain }), "--join exits 0");
+                    Ok(new Config().RelayUrl == "https://relay.example.com", "--join saved the relay");
+                }
+            }
+            finally { Environment.SetEnvironmentVariable("AGENT_BRIDGE_HOME", home); }
         }
 
         static HookEvent H(string name, string session, string agent = "claude", string extra = "")
