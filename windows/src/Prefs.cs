@@ -621,7 +621,23 @@ namespace AgentBridge
                 Tall(Row(Lang.T("Senyap saat layar penuh"), Lang.T("Island sembunyi saat game atau video layar penuh; kartu izin tetap muncul"), Switch(c.QuietFull, on => { c.QuietFull = on; c.Save(); repaint(); }), Ink.IcoQuiet)),
                 Row(Lang.T("Mata saat diam"), Lang.T("Berkedip dan melirik; jam kalau dimatikan"), Switch(c.Bool("idleEyes", true), on => { c.Set("idleEyes", on); c.Save(); repaint(); }), '\uE7B3'),
                 Row(Lang.T("Mata mengikuti kursor"), "", Switch(c.Bool("eyesFollow", true), on => { c.Set("eyesFollow", on); c.Save(); repaint(); }), '\uE7C9'),
+                Row(Lang.T("Mata malu saat isi password"), Lang.T("Memejam saat kolom password aktif; isinya tidak dibaca"), Switch(c.Bool("eyesShy", true), on => { c.Set("eyesShy", on); c.Save(); repaint(); }), '\uE72E'),
+                Row(Lang.T("Transparansi kaca"), Lang.T("Seberapa tembus badan island"), GlassPicker(), '\uE790'),
                 Tall(Row(Lang.T("Posisi island"), Lang.T("Seret island ke kiri atau kanan, juga ke layar lain"), Button(Lang.T("Kembalikan ke tengah"), false, () => Island.Recenter()), '\uE8A0')));
+        }
+
+        // Glass see-through: solid to half
+        static readonly int[] GlassLevels = { 0, 10, 20, 30, 40, 50 };
+        KitPopup GlassPicker()
+        {
+            var c = br.C;
+            var pick = new KitPopup { Items = new[] { Lang.T("Pekat"), "10%", "20%", "30%", "40%", "50%" }, Font = Ink.Text(12.5f * Ui) };
+            int now = c.Int("glassPct", 20), at = 0;
+            for (int i = 0; i < GlassLevels.Length; i++) if (Math.Abs(GlassLevels[i] - now) < Math.Abs(GlassLevels[at] - now)) at = i;
+            pick.Selected = at;
+            pick.Size = new Size((int)(110 * Ui), (int)(30 * Ui));
+            pick.Changed += i => { c.Set("glassPct", GlassLevels[i]); c.Save(); if (Island.Repaint != null) Island.Repaint(); };
+            return pick;
         }
 
         protected override void Dispose(bool disposing)

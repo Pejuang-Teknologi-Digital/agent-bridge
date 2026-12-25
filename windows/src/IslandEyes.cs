@@ -36,7 +36,11 @@ namespace AgentBridge
         bool EyesOn { get { return br.C.Bool("idleEyes", true); } }
         bool EyesFollow { get { return !Anim.Reduced && br.C.Bool("eyesFollow", true); } }
 
-        void EyesInit() { eyeTimer.Tick += delegate { EyesTick(); }; }
+        void EyesInit()
+        {
+            eyeTimer.Tick += delegate { EyesTick(); };
+            PasswordWatch.Changed += () => Post(() => { eyeDueUtc = DateTime.UtcNow; if (FaceView) Kick(); });
+        }
 
         // Idle and at rest: wake for the next blink or glance, or when the pointer moves the gaze
         void EyesSchedule()
@@ -44,7 +48,8 @@ namespace AgentBridge
             bool want = FaceView && EyesOn && !anim.Enabled && opacity.Target > 0 && IsHandleCreated;
             if (!want) { eyeTimer.Stop(); return; }
             double wait = Math.Max(0.03, (eyeDueUtc - DateTime.UtcNow).TotalSeconds);
-            if (EyesFollow) wait = Math.Min(wait, 0.1);
+            // Pointer, typing and shake are sampled at 10 Hz
+            wait = Math.Min(wait, 0.1);
             eyeTimer.Interval = (int)Math.Max(30, Math.Min(10000, wait * 1000));
             eyeTimer.Start();
         }
@@ -58,6 +63,7 @@ namespace AgentBridge
                 int s = SenseAt(Cursor.Position);
                 due = s != eyeSig;
             }
+            if (!due) due = MoodSense();
             if (!due) { EyesSchedule(); return; }
             eyeTimer.Stop();
             lastTick = clock.ElapsedTicks;
@@ -122,6 +128,9 @@ namespace AgentBridge
             float dt = (float)Math.Min(0.25, Math.Max(0, (now - eyeStepUtc).TotalSeconds));
             eyeStepUtc = now;
             bool reduced = Anim.Reduced;
+            MoodSense();
+            double faceWait;
+            if (PaintMoodFace(now, p.T.Text, out faceWait)) return faceWait;
             float k = MoodMix(now);
             bool sleepy = !reduced && (Drowsy(now) || (mood == EyeMood.Sleepy && k > 0));
             float tx = 0, ty = 0;
@@ -138,23 +147,26 @@ namespace AgentBridge
             // Moods steer gaze
             if (k > 0 && moodSide != 0) { tx = moodSide * EyeReachX; ty = 0.3f; Gaze(0); }
             if (k > 0 && (mood == EyeMood.Sad || mood == EyeMood.Worried)) { tx = 0; ty = mood == EyeMood.Sad ? 0.9f : -0.5f; Gaze(0); }
+            // Typing: a look down at the keyboard
+            if (Typing() && !sleepy && k <= 0) { tx = 0; ty = EyeReachY * 1.3f; Gaze(0); }
             lookX.Target = tx;
             lookY.Target = ty;
             lookX.Step(dt);
             lookY.Step(dt);
-            eyeLid.Target = sleepy ? 1 : 0;
+            eyeLid.Target = sleepy ? 1 : Typing() ? 0.35f : 0;
             eyeLid.Step(dt);
             float close = BlinkClose(now, sleepy);
-            bool still = lookX.Settled && lookY.Settled && eyeLid.Settled && close <= 0 && !MoodMoving(now);
+            bool still = lookX.Settled && lookY.Settled && eyeLid.Settled && close <= 0 && !MoodMoving(now) && !PetMoving(now);
             // Outer corners sag; worried wider and lighter
             slant = mood == EyeMood.Sad ? k : mood == EyeMood.Worried ? 0.6f * k : 0;
             float wide = mood == EyeMood.Surprised ? k : mood == EyeMood.Worried ? 0.5f * k : 0;
-            PaintEyePair(eyeCx + lookX.Value * eyeK, eyeCy + lookY.Value * eyeK, close, mood == EyeMood.Happy ? k : 0, wide,
+            PaintEyePair(eyeCx + lookX.Value * eyeK, eyeCy + lookY.Value * eyeK, close, Math.Max(mood == EyeMood.Happy ? k : 0, PetMix(now)), wide,
                          Ease.Clamp01(eyeLid.Value), Math.Abs(lookX.Value) / EyeReachX, still, p.T.Text);
             if (!still) return 1 / EyeFps;
             // At rest: wake for the next event
             double wait = (blinkUtc - now).TotalSeconds;
             if (!eyesNear && !reduced && !sleepy) wait = Math.Min(wait, ((saccading ? saccadeBackUtc : saccadeUtc) - now).TotalSeconds);
+            if (Petted(now)) wait = Math.Min(wait, (petUntil - now).TotalSeconds);
             if (mood != EyeMood.None) wait = Math.Min(wait, (moodUtc - now).TotalSeconds + (wait < 0 ? 0 : MoodSeconds));
             return Math.Max(1 / EyeFps, wait);
         }

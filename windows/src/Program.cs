@@ -63,11 +63,34 @@ namespace AgentBridge
                 Island.OpenPrefs = ShowPrefs;
                 island = new Island(bridge);
                 Island.Recenter = () => { island.ResetPlace(); RebuildTray(); };
+                Island.Repaint = () => Post(island.Kick);
                 island.Moved += RebuildTray;
                 tray = MakeTray();
                 bridge.M.Changed += () => Post(UpdateTray);
                 bridge.Changed += () => Post(UpdateTray);
                 SystemEvents.DisplaySettingsChanged += delegate { Post(island.ScreenChanged); };
+                // Unlock, reconnect and wake: place and paint the island again
+                SystemEvents.SessionSwitch += (s, e) =>
+                {
+                    if (e.Reason == SessionSwitchReason.SessionUnlock || e.Reason == SessionSwitchReason.ConsoleConnect ||
+                        e.Reason == SessionSwitchReason.RemoteConnect || e.Reason == SessionSwitchReason.SessionLogon)
+                        Post(island.ScreenChanged);
+                };
+                SystemEvents.PowerModeChanged += (s, e) => { if (e.Mode == PowerModes.Resume) Post(island.ScreenChanged); };
+                // Started with Windows: screens, DPI and the shell settle over the first minute
+                if (login)
+                {
+                    int[] after = { 3000, 10000, 30000, 60000 };
+                    int step = 0;
+                    var settle = new System.Windows.Forms.Timer { Interval = after[0] };
+                    settle.Tick += delegate
+                    {
+                        island.ScreenChanged();
+                        if (++step >= after.Length) { settle.Stop(); settle.Dispose(); }
+                        else settle.Interval = after[step] - after[step - 1];
+                    };
+                    island.HandleCreated += delegate { settle.Start(); };
+                }
                 island.HandleCreated += delegate
                 {
                     UpdateTray();

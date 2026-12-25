@@ -11,6 +11,7 @@ for %%F in ("%ROOT%src\*.cs") do (
 )
 "%FW%\csc.exe" /nologo /target:exe /platform:x64 /warn:4 /out:"%ROOT%build\Harness.exe" ^
   /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll /r:System.Security.dll ^
+  /r:"%FW%\WPF\UIAutomationClient.dll" /r:"%FW%\WPF\UIAutomationTypes.dll" /r:"%FW%\WPF\WindowsBase.dll" ^
   "%~dp0Harness.cs" "%~dp0PrefsSmoke.cs" "%~dp0IslandSmoke.cs" !FILES!
 if errorlevel 1 exit /b 1
 "%ROOT%build\Harness.exe"

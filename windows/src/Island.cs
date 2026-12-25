@@ -187,7 +187,27 @@ namespace AgentBridge
             }
         }
 
-        public void ScreenChanged() { if (IsHandleCreated) { Place(); Kick(); } }
+        // Settings changed how the island looks
+        public static Action Repaint;
+
+        public void ScreenChanged()
+        {
+            if (!IsHandleCreated) return;
+            Place();
+            // Back on top of everything (at sign-in the shell can come up over it), without taking focus
+            Native.SetWindowPos(Handle, Native.HWND_TOPMOST, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+            Kick();
+        }
+
+        // Hidden or not, and why: written on change so a missing notch shows up in the log
+        string shownWhy = "";
+        void NoteShown(bool hide)
+        {
+            string why = hide ? "hidden (" + (br.C.IslandHidden ? "setting" : "fullscreen") + ")" : "shown";
+            if (why == shownWhy) return;
+            shownWhy = why;
+            Log.Write("island: " + why + " at " + frameLeft + "," + frameTop + " scale " + scale);
+        }
 
         // What to show
 
@@ -310,6 +330,7 @@ namespace AgentBridge
             topGap.Target = current == View.Mini ? 0 : Gap;
             bool hide = (br.C.IslandHidden || (br.C.QuietFull && quiet)) && current != View.Approve && wizard == 0;
             opacity.Target = hide ? 0 : 1;
+            NoteShown(hide);
             if (Anim.Reduced) { sw.Snap(sw.Target); sh.Snap(sh.Target); sr.Snap(sr.Target); opacity.Snap(opacity.Target); topGap.Snap(topGap.Target); }
             if (!anim.Enabled) { lastTick = clock.ElapsedTicks; anim.Start(); }
             Frame();
@@ -379,11 +400,18 @@ namespace AgentBridge
             if ((current == View.Agent || current == View.Done) && Held(Busy())) dirty = true; // "Menunggu HP · m:ss"
             // Opened by the tray and never visited: closes by itself
             if (panel && !entered && !pointerOver && (now - panelSince).TotalSeconds > 8) { panel = false; dirty = true; }
+            PasswordWatch.Want(EyesOn && EyesShy && !pilotAt.HasValue);
             bool full = Native.IsFullscreenOn(Monitor());
             if (full != quiet) { quiet = full; dirty = true; }
             string m = DateTime.Now.ToString("HH:mm");
             if (m != minute) { minute = m; dirty = true; }
-            if (clock.ElapsedMilliseconds / 30000 != lastTickSlow) { lastTickSlow = clock.ElapsedMilliseconds / 30000; br.M.Tick(); }
+            if (clock.ElapsedMilliseconds / 30000 != lastTickSlow)
+            {
+                lastTickSlow = clock.ElapsedMilliseconds / 30000;
+                br.M.Tick();
+                // Repaint at rest too: a layered window drawn while the desktop was still coming up can stay blank
+                if (!anim.Enabled) dirty = true;
+            }
             // Time-based changes (agent pill back into the notch)
             if (Desired() != current) dirty = true;
             if (dirty) Kick();
@@ -500,8 +528,13 @@ namespace AgentBridge
 
         void FillSurface(GraphicsPath path, RectangleF bounds, Tone tone)
         {
-            g.FillPath(p.B(tone.Bg), path);
             bool light = tone.Bg.R > 128;
+            // Glass: the body lets a little of the screen through, with a soft sheen across its top
+            // (approvals stay solid so their text reads on any background)
+            int see = Math.Max(0, Math.Min(60, br.C.Int("glassPct", 20)));
+            bool glass = see > 0 && tone.Bg == Ink.Base.Bg && current != View.Approve;
+            g.FillPath(p.B(glass ? Color.FromArgb(255 - see * 255 / 100, tone.Bg) : tone.Bg), path);
+            if (glass) GlassSheen(path, bounds, light);
             if (light) { g.DrawPath(p.P(Color.FromArgb(30, 0, 0, 0), 1f), path); return; }
             const int top = 46, side = 10, lip = 22;
             float y = bounds.Y - 1, h = bounds.Height + 2;
@@ -517,6 +550,22 @@ namespace AgentBridge
             rimBrush.RotateTransform(90);
             rimPen.Brush = rimBrush;
             g.DrawPath(rimPen, path);
+        }
+
+        // Top-lit glass: a white wash fading out over the upper part of the body
+        void GlassSheen(GraphicsPath path, RectangleF r, bool light)
+        {
+            float h = Math.Max(4f, Math.Min(r.Height * 0.55f, 34f));
+            var band = new RectangleF(r.X, r.Y - 0.5f, Math.Max(1f, r.Width), h + 1f);
+            int top = (int)((light ? 60 : 30) * p.Alpha);
+            using (var brush = new LinearGradientBrush(band, Color.FromArgb(top, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), LinearGradientMode.Vertical))
+            {
+                brush.WrapMode = WrapMode.TileFlipX;
+                var st = g.Save();
+                g.SetClip(path, CombineMode.Intersect);
+                g.FillRectangle(brush, band);
+                g.Restore(st);
+            }
         }
 
         // Old view shrinks toward 0.92 and fades; the new one settles in

@@ -20,6 +20,7 @@ for %%I in ("%OUT%") do if not exist "%%~dpI" mkdir "%%~dpI"
   /out:"%OUT%" ^
   /win32manifest:"%ROOT%src\app.manifest" /win32icon:"%ROOT%src\AgentBridge.ico" ^
   /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll /r:System.Security.dll ^
+  /r:"%FW%\WPF\UIAutomationClient.dll" /r:"%FW%\WPF\UIAutomationTypes.dll" /r:"%FW%\WPF\WindowsBase.dll" ^
   "%ROOT%src\*.cs"
 if errorlevel 1 (
   echo Build gagal.

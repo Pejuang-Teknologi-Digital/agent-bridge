@@ -112,7 +112,9 @@ namespace AgentBridge
             { "konteks {0}%", "context {0}%" }, { "7h", "7d" }, { "5 jam", "5 h" }, { "7 hari", "7 days" }, { "reset ", "resets " },
             { "Kuota paket Claude", "Claude plan usage" }, { "Sesi berjalan", "Live sessions" },
             { "Mata saat diam", "Eyes when idle" }, { "Berkedip dan melirik; jam kalau dimatikan", "They blink and glance; the clock when off" },
-            { "Mata mengikuti kursor", "Eyes follow the pointer" }, { "Posisi island", "Island position" },
+            { "Mata mengikuti kursor", "Eyes follow the pointer" }, { "Mata malu saat isi password", "Shy eyes on password fields" }, { "Transparansi kaca", "Glass transparency" },
+            { "Seberapa tembus badan island", "How see-through the island body is" }, { "Pekat", "Solid" },
+            { "Memejam saat kolom password aktif; isinya tidak dibaca", "Squeezed shut while a password box has focus; nothing typed is read" }, { "Posisi island", "Island position" },
             { "Seret island ke kiri atau kanan, juga ke layar lain", "Drag the island left or right, or to another screen" },
             { "Kembalikan ke tengah", "Back to the middle" },
             // Team invite code
